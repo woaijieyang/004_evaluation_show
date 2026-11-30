@@ -1,0 +1,33 @@
+{
+  "run_id": "20261130_172653_90da125285",
+  "route_id": "route_0_rep0_1960670_252b65",
+  "benchmark": "Bench2Drive",
+  "carla_version": "0.9.15",
+  "model": "TCP",
+  "official_entry": "leaderboard/scripts/run_evaluation.sh",
+  "route_source": "official_route_25975.xml",
+  "frames": 193,
+  "assets": 156,
+  "carla_frame_range": [
+    29,
+    221
+  ],
+  "simulation_recorded_seconds": 9.600000143051147,
+  "traveled_m": 10.574732099833236,
+  "all_sensor_frame_ids_match_snapshot": true,
+  "all_image_frames_match_source_record": true,
+  "prediction_frames": 192,
+  "capture_drops": 0,
+  "result_scope": "480-second diagnostic interrupted before route completion; not a completed benchmark result",
+  "video": {
+    "status": "ready",
+    "started_at": "2026-11-30T09:39:43.939980+00:00",
+    "frames": 98,
+    "timing": "recorded simulation time; repeated visual states are explicit frame holds",
+    "total_frames": 98,
+    "ended_at": "2026-11-30T09:39:48.307320+00:00",
+    "fps": 10,
+    "duration_seconds": 9.8,
+    "bytes": 1736619
+  }
+}

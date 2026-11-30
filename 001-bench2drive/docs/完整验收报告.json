@@ -1,0 +1,1301 @@
+{
+  "verified_at": "2026-11-30T21:44:28.892734+00:00",
+  "scope": "TCP和VAD各10条完整官方路线的可视化集成验收；不是完整Bench2Drive性能报告",
+  "status": "passed",
+  "dataset": {
+    "selection": "one first-in-source route for each of 10 declared scenario categories; integration acceptance subset, not full benchmark score",
+    "source": "/shareNFS_40/24_ZhangXin/projects/000_starting_task/study_repositoryies/deployment/evaluation/Bench2Drive/leaderboard/data/bench2drive_0.0.4_val.xml",
+    "sha256": "885debbc3d87f14351b521d8da0dc9d25fcee1f0d926ed1c92cc9ff62504ca45",
+    "routes": [
+      {
+        "id": "13674",
+        "road_id": "604",
+        "town": "Town12",
+        "scenarios": [
+          "PedestrianCrossing"
+        ]
+      },
+      {
+        "id": "11177",
+        "road_id": "449",
+        "town": "Town12",
+        "scenarios": [
+          "VehicleTurningRoutePedestrian"
+        ]
+      },
+      {
+        "id": "16390",
+        "road_id": "816",
+        "town": "Town12",
+        "scenarios": [
+          "VanillaSignalizedTurnEncounterRedLight"
+        ]
+      },
+      {
+        "id": "15102",
+        "road_id": "867",
+        "town": "Town12",
+        "scenarios": [
+          "VanillaSignalizedTurnEncounterGreenLight"
+        ]
+      },
+      {
+        "id": "26872",
+        "road_id": "453",
+        "town": "Town11",
+        "scenarios": [
+          "NonSignalizedJunctionLeftTurn"
+        ]
+      },
+      {
+        "id": "22535",
+        "road_id": "392",
+        "town": "Town12",
+        "scenarios": [
+          "StaticCutIn"
+        ]
+      },
+      {
+        "id": "2520",
+        "road_id": "110",
+        "town": "Town12",
+        "scenarios": [
+          "ConstructionObstacle"
+        ]
+      },
+      {
+        "id": "21992",
+        "road_id": "451",
+        "town": "Town12",
+        "scenarios": [
+          "VehicleOpensDoorTwoWays"
+        ]
+      },
+      {
+        "id": "26537",
+        "road_id": "213",
+        "town": "Town15",
+        "scenarios": [
+          "ParkingExit"
+        ]
+      },
+      {
+        "id": "17564",
+        "road_id": "1157",
+        "town": "Town12",
+        "scenarios": [
+          "SequentialLaneChange"
+        ]
+      }
+    ],
+    "models": [
+      "TCP",
+      "VAD"
+    ],
+    "count_per_model": 10,
+    "gpu_slots": [
+      0,
+      1
+    ],
+    "gpu_slots_note": "gpu_slots is the initial allocation plan; actual assignments are recorded below after capacity admission, never used as task identity.",
+    "execution_gpu_assignments": [
+      {
+        "model": "TCP",
+        "partition": 0,
+        "gpu": 3,
+        "worker_id": "tcp_part0_gpu0_retry_gpu3",
+        "minimum_free_mib": 16384
+      },
+      {
+        "model": "VAD",
+        "partition": 0,
+        "gpu": 1,
+        "worker_id": "vad_part0_gpu1_isolated2",
+        "minimum_free_mib": 28672
+      },
+      {
+        "model": "TCP",
+        "partition": 1,
+        "gpu": 2,
+        "worker_id": "tcp_part1_gpu2_isolated1",
+        "minimum_free_mib": 16384
+      },
+      {
+        "model": "VAD",
+        "partition": 1,
+        "gpu": 0,
+        "worker_id": "vad_part1_gpu0_isolated1",
+        "minimum_free_mib": 28672
+      }
+    ]
+  },
+  "code_validation": {
+    "deployed_python_tests": 43,
+    "public_config_python_tests": 43,
+    "javascript_logic_tests": 5
+  },
+  "models": {
+    "TCP": {
+      "task_id": "20261130_210733-TCP-Bench2Drive_val-10",
+      "valid_official_routes": 10,
+      "expected_routes": 10,
+      "active": false,
+      "names": [
+        "RouteScenario_17564",
+        "RouteScenario_11177",
+        "RouteScenario_16390",
+        "RouteScenario_15102",
+        "RouteScenario_26537",
+        "RouteScenario_21992",
+        "RouteScenario_2520",
+        "RouteScenario_26872",
+        "RouteScenario_13674",
+        "RouteScenario_22535"
+      ],
+      "routes": [
+        {
+          "route_id": "route_4_rep0_2602868_d6e98c",
+          "route_name": "RouteScenario_17564",
+          "worker_id": "tcp_part1_gpu2_isolated1",
+          "scenario": [
+            "SequentialLaneChange_1"
+          ],
+          "frames": 1810,
+          "images": 1448,
+          "prediction_frames": 1809,
+          "pedestrian_frames": 0,
+          "traffic_light_states": [],
+          "sensor_mismatch_frames": 0,
+          "bev_quality_warning": null,
+          "duration_game_s": 90.5,
+          "duration_system_s": 2063.461,
+          "termination_kind": "official_scenario_terminal",
+          "official_status": "Completed",
+          "scores": {
+            "score_route": 100,
+            "score_penalty": 0.6,
+            "score_composed": 60.0
+          },
+          "errors": [],
+          "video_export": {
+            "status": "ready",
+            "started_at": "2026-11-30T19:23:54.048064+00:00",
+            "frames": 906,
+            "layout": {
+              "main_sensor": "CAM_FRONT",
+              "bev_sensor": "bev",
+              "include_other_cameras": false,
+              "include_world_map": false,
+              "include_model_prediction": false,
+              "include_controls": true
+            },
+            "presentation_version": 3,
+            "timing": "recorded simulation time; repeated visual states are explicit frame holds",
+            "total_frames": 906,
+            "ended_at": "2026-11-30T19:25:09.791901+00:00",
+            "fps": 10,
+            "duration_seconds": 90.6,
+            "bytes": 34417596
+          }
+        },
+        {
+          "route_id": "route_0_rep0_2602868_b4f88b",
+          "route_name": "RouteScenario_11177",
+          "worker_id": "tcp_part1_gpu2_isolated1",
+          "scenario": [
+            "VehicleTurningRoutePedestrian_1"
+          ],
+          "frames": 2818,
+          "images": 2256,
+          "prediction_frames": 2817,
+          "pedestrian_frames": 2754,
+          "traffic_light_states": [
+            "Green",
+            "Red",
+            "Yellow"
+          ],
+          "sensor_mismatch_frames": 0,
+          "bev_quality_warning": null,
+          "duration_game_s": 140.9,
+          "duration_system_s": 4341.722,
+          "termination_kind": "official_scenario_terminal",
+          "official_status": "Failed - Agent got blocked",
+          "scores": {
+            "score_route": 24.93,
+            "score_penalty": 1.0,
+            "score_composed": 24.93
+          },
+          "errors": [],
+          "video_export": {
+            "status": "ready",
+            "started_at": "2026-11-30T18:20:01.989465+00:00",
+            "frames": 1410,
+            "layout": {
+              "main_sensor": "CAM_FRONT",
+              "bev_sensor": "bev",
+              "include_other_cameras": false,
+              "include_world_map": false,
+              "include_model_prediction": false,
+              "include_controls": true
+            },
+            "presentation_version": 3,
+            "timing": "recorded simulation time; repeated visual states are explicit frame holds",
+            "total_frames": 1410,
+            "ended_at": "2026-11-30T18:21:50.229571+00:00",
+            "fps": 10,
+            "duration_seconds": 141.0,
+            "bytes": 12850200
+          }
+        },
+        {
+          "route_id": "route_1_rep0_2403353_ec8709",
+          "route_name": "RouteScenario_16390",
+          "worker_id": "tcp_part0_gpu0_retry_gpu3",
+          "scenario": [
+            "VanillaSignalizedTurnEncounterRedLight_1"
+          ],
+          "frames": 887,
+          "images": 712,
+          "prediction_frames": 886,
+          "pedestrian_frames": 0,
+          "traffic_light_states": [
+            "Green",
+            "Red",
+            "Yellow"
+          ],
+          "sensor_mismatch_frames": 0,
+          "bev_quality_warning": "此尝试使用早期BEV曝光设置，画面可能偏暗，原始记录保留；新启动已改为保留曝光、仅去除模糊。",
+          "duration_game_s": 44.35,
+          "duration_system_s": 1409.591,
+          "termination_kind": "official_scenario_terminal",
+          "official_status": "Completed",
+          "scores": {
+            "score_route": 100,
+            "score_penalty": 1.0,
+            "score_composed": 100.0
+          },
+          "errors": [],
+          "video_export": {
+            "status": "ready",
+            "started_at": "2026-11-30T15:58:41.346646+00:00",
+            "frames": 445,
+            "layout": {
+              "main_sensor": "CAM_FRONT",
+              "bev_sensor": "bev",
+              "include_other_cameras": false,
+              "include_world_map": false,
+              "include_model_prediction": false,
+              "include_controls": true
+            },
+            "presentation_version": 3,
+            "timing": "recorded simulation time; repeated visual states are explicit frame holds",
+            "total_frames": 445,
+            "ended_at": "2026-11-30T15:59:15.260142+00:00",
+            "fps": 10,
+            "duration_seconds": 44.5,
+            "bytes": 8568030
+          }
+        },
+        {
+          "route_id": "route_1_rep0_2602868_d64362",
+          "route_name": "RouteScenario_15102",
+          "worker_id": "tcp_part1_gpu2_isolated1",
+          "scenario": [
+            "VanillaSignalizedTurnEncounterGreenLight_1"
+          ],
+          "frames": 1170,
+          "images": 936,
+          "prediction_frames": 1169,
+          "pedestrian_frames": 0,
+          "traffic_light_states": [
+            "Green",
+            "Red",
+            "Yellow"
+          ],
+          "sensor_mismatch_frames": 0,
+          "bev_quality_warning": null,
+          "duration_game_s": 58.5,
+          "duration_system_s": 1956.45,
+          "termination_kind": "official_scenario_terminal",
+          "official_status": "Completed",
+          "scores": {
+            "score_route": 100,
+            "score_penalty": 0.7,
+            "score_composed": 70.0
+          },
+          "errors": [],
+          "video_export": {
+            "status": "ready",
+            "started_at": "2026-11-30T18:21:50.310433+00:00",
+            "frames": 586,
+            "layout": {
+              "main_sensor": "CAM_FRONT",
+              "bev_sensor": "bev",
+              "include_other_cameras": false,
+              "include_world_map": false,
+              "include_model_prediction": false,
+              "include_controls": true
+            },
+            "presentation_version": 3,
+            "timing": "recorded simulation time; repeated visual states are explicit frame holds",
+            "total_frames": 586,
+            "ended_at": "2026-11-30T18:22:34.128087+00:00",
+            "fps": 10,
+            "duration_seconds": 58.6,
+            "bytes": 16812767
+          }
+        },
+        {
+          "route_id": "route_4_rep0_2403353_f74556",
+          "route_name": "RouteScenario_26537",
+          "worker_id": "tcp_part0_gpu0_retry_gpu3",
+          "scenario": [
+            "ParkingExit_1"
+          ],
+          "frames": 1994,
+          "images": 1596,
+          "prediction_frames": 1993,
+          "pedestrian_frames": 0,
+          "traffic_light_states": [],
+          "sensor_mismatch_frames": 0,
+          "bev_quality_warning": "此尝试使用早期BEV曝光设置，画面可能偏暗，原始记录保留；新启动已改为保留曝光、仅去除模糊。",
+          "duration_game_s": 99.7,
+          "duration_system_s": 2709.957,
+          "termination_kind": "official_scenario_terminal",
+          "official_status": "Completed",
+          "scores": {
+            "score_route": 100,
+            "score_penalty": 1.0,
+            "score_composed": 100.0
+          },
+          "errors": [],
+          "video_export": {
+            "status": "ready",
+            "started_at": "2026-11-30T18:22:34.164083+00:00",
+            "frames": 998,
+            "layout": {
+              "main_sensor": "CAM_FRONT",
+              "bev_sensor": "bev",
+              "include_other_cameras": false,
+              "include_world_map": false,
+              "include_model_prediction": false,
+              "include_controls": true
+            },
+            "presentation_version": 3,
+            "timing": "recorded simulation time; repeated visual states are explicit frame holds",
+            "total_frames": 998,
+            "ended_at": "2026-11-30T18:23:42.526312+00:00",
+            "fps": 10,
+            "duration_seconds": 99.8,
+            "bytes": 24076509
+          }
+        },
+        {
+          "route_id": "route_3_rep0_2602868_2bf6be",
+          "route_name": "RouteScenario_21992",
+          "worker_id": "tcp_part1_gpu2_isolated1",
+          "scenario": [
+            "VehicleOpensDoorTwoWays_1"
+          ],
+          "frames": 2054,
+          "images": 1644,
+          "prediction_frames": 2053,
+          "pedestrian_frames": 0,
+          "traffic_light_states": [],
+          "sensor_mismatch_frames": 0,
+          "bev_quality_warning": null,
+          "duration_game_s": 102.7,
+          "duration_system_s": 2990.865,
+          "termination_kind": "official_scenario_terminal",
+          "official_status": "Completed",
+          "scores": {
+            "score_route": 100,
+            "score_penalty": 0.6,
+            "score_composed": 60.0
+          },
+          "errors": [],
+          "video_export": {
+            "status": "ready",
+            "started_at": "2026-11-30T19:16:19.119966+00:00",
+            "frames": 1028,
+            "layout": {
+              "main_sensor": "CAM_FRONT",
+              "bev_sensor": "bev",
+              "include_other_cameras": false,
+              "include_world_map": false,
+              "include_model_prediction": false,
+              "include_controls": true
+            },
+            "presentation_version": 3,
+            "timing": "recorded simulation time; repeated visual states are explicit frame holds",
+            "total_frames": 1028,
+            "ended_at": "2026-11-30T19:17:40.228316+00:00",
+            "fps": 10,
+            "duration_seconds": 102.8,
+            "bytes": 20747438
+          }
+        },
+        {
+          "route_id": "route_3_rep0_2403353_b65dc8",
+          "route_name": "RouteScenario_2520",
+          "worker_id": "tcp_part0_gpu0_retry_gpu3",
+          "scenario": [
+            "ConstructionObstacle_1"
+          ],
+          "frames": 4000,
+          "images": 3200,
+          "prediction_frames": 3999,
+          "pedestrian_frames": 0,
+          "traffic_light_states": [
+            "Green",
+            "Red",
+            "Yellow"
+          ],
+          "sensor_mismatch_frames": 0,
+          "bev_quality_warning": "此尝试使用早期BEV曝光设置，画面可能偏暗，原始记录保留；新启动已改为保留曝光、仅去除模糊。",
+          "duration_game_s": 200.05,
+          "duration_system_s": 5860.395,
+          "termination_kind": "official_4000_tick_budget",
+          "official_status": "Failed - TickRuntime",
+          "scores": {
+            "score_route": 32.39,
+            "score_penalty": 1.0,
+            "score_composed": 32.39
+          },
+          "errors": [],
+          "video_export": {
+            "status": "ready",
+            "started_at": "2026-11-30T18:23:42.546977+00:00",
+            "frames": 2001,
+            "layout": {
+              "main_sensor": "CAM_FRONT",
+              "bev_sensor": "bev",
+              "include_other_cameras": false,
+              "include_world_map": false,
+              "include_model_prediction": false,
+              "include_controls": true
+            },
+            "presentation_version": 3,
+            "timing": "recorded simulation time; repeated visual states are explicit frame holds",
+            "total_frames": 2001,
+            "ended_at": "2026-11-30T18:26:11.356419+00:00",
+            "fps": 10,
+            "duration_seconds": 200.1,
+            "bytes": 27212772
+          }
+        },
+        {
+          "route_id": "route_2_rep0_2403353_311a49",
+          "route_name": "RouteScenario_26872",
+          "worker_id": "tcp_part0_gpu0_retry_gpu3",
+          "scenario": [
+            "NonSignalizedJunctionLeftTurn_1"
+          ],
+          "frames": 1354,
+          "images": 1084,
+          "prediction_frames": 1353,
+          "pedestrian_frames": 0,
+          "traffic_light_states": [],
+          "sensor_mismatch_frames": 0,
+          "bev_quality_warning": "此尝试使用早期BEV曝光设置，画面可能偏暗，原始记录保留；新启动已改为保留曝光、仅去除模糊。",
+          "duration_game_s": 67.7,
+          "duration_system_s": 1351.808,
+          "termination_kind": "official_scenario_terminal",
+          "official_status": "Completed",
+          "scores": {
+            "score_route": 100,
+            "score_penalty": 0.6,
+            "score_composed": 60.0
+          },
+          "errors": [],
+          "video_export": {
+            "status": "ready",
+            "started_at": "2026-11-30T18:26:11.447467+00:00",
+            "frames": 678,
+            "layout": {
+              "main_sensor": "CAM_FRONT",
+              "bev_sensor": "bev",
+              "include_other_cameras": false,
+              "include_world_map": false,
+              "include_model_prediction": false,
+              "include_controls": true
+            },
+            "presentation_version": 3,
+            "timing": "recorded simulation time; repeated visual states are explicit frame holds",
+            "total_frames": 678,
+            "ended_at": "2026-11-30T18:26:55.921064+00:00",
+            "fps": 10,
+            "duration_seconds": 67.8,
+            "bytes": 6163113
+          }
+        },
+        {
+          "route_id": "route_0_rep0_2403353_4bfed9",
+          "route_name": "RouteScenario_13674",
+          "worker_id": "tcp_part0_gpu0_retry_gpu3",
+          "scenario": [
+            "PedestrianCrossing_1"
+          ],
+          "frames": 3677,
+          "images": 2944,
+          "prediction_frames": 3676,
+          "pedestrian_frames": 490,
+          "traffic_light_states": [
+            "Green",
+            "Red",
+            "Yellow"
+          ],
+          "sensor_mismatch_frames": 0,
+          "bev_quality_warning": "此尝试使用早期BEV曝光设置，画面可能偏暗，原始记录保留；新启动已改为保留曝光、仅去除模糊。",
+          "duration_game_s": 183.85,
+          "duration_system_s": 5983.924,
+          "termination_kind": "official_scenario_terminal",
+          "official_status": "Failed - Agent got blocked",
+          "scores": {
+            "score_route": 23.8,
+            "score_penalty": 1.0,
+            "score_composed": 23.8
+          },
+          "errors": [],
+          "video_export": {
+            "status": "ready",
+            "started_at": "2026-11-30T18:26:55.947571+00:00",
+            "frames": 1840,
+            "layout": {
+              "main_sensor": "CAM_FRONT",
+              "bev_sensor": "bev",
+              "include_other_cameras": false,
+              "include_world_map": false,
+              "include_model_prediction": false,
+              "include_controls": true
+            },
+            "presentation_version": 3,
+            "timing": "recorded simulation time; repeated visual states are explicit frame holds",
+            "total_frames": 1840,
+            "ended_at": "2026-11-30T18:29:08.451086+00:00",
+            "fps": 10,
+            "duration_seconds": 184.0,
+            "bytes": 17828483
+          }
+        },
+        {
+          "route_id": "route_2_rep0_2602868_4cbf62",
+          "route_name": "RouteScenario_22535",
+          "worker_id": "tcp_part1_gpu2_isolated1",
+          "scenario": [
+            "StaticCutIn_1"
+          ],
+          "frames": 1844,
+          "images": 1476,
+          "prediction_frames": 1843,
+          "pedestrian_frames": 0,
+          "traffic_light_states": [],
+          "sensor_mismatch_frames": 0,
+          "bev_quality_warning": null,
+          "duration_game_s": 92.2,
+          "duration_system_s": 2693.131,
+          "termination_kind": "official_scenario_terminal",
+          "official_status": "Completed",
+          "scores": {
+            "score_route": 100,
+            "score_penalty": 1.0,
+            "score_composed": 100.0
+          },
+          "errors": [],
+          "video_export": {
+            "status": "ready",
+            "started_at": "2026-11-30T18:29:08.541811+00:00",
+            "frames": 923,
+            "layout": {
+              "main_sensor": "CAM_FRONT",
+              "bev_sensor": "bev",
+              "include_other_cameras": false,
+              "include_world_map": false,
+              "include_model_prediction": false,
+              "include_controls": true
+            },
+            "presentation_version": 3,
+            "timing": "recorded simulation time; repeated visual states are explicit frame holds",
+            "total_frames": 923,
+            "ended_at": "2026-11-30T18:30:20.496868+00:00",
+            "fps": 10,
+            "duration_seconds": 92.3,
+            "bytes": 22835676
+          }
+        }
+      ],
+      "driving_completed": 7,
+      "mean_scores": {
+        "score_composed": 63.112,
+        "score_route": 78.112,
+        "score_penalty": 0.85
+      },
+      "resource_checks": [
+        {
+          "worker_id": "tcp_part0_gpu0_retry_gpu3",
+          "samples": 8639,
+          "peak_cpu_percent": 889.9191352665977,
+          "peak_rss_mib": 10994.9453125,
+          "peak_owned_gpu_mib": {
+            "0": 6.0,
+            "1": 0,
+            "2": 0,
+            "3": 6902.0,
+            "4": 0,
+            "5": 0,
+            "6": 0,
+            "7": 0
+          },
+          "errors": []
+        },
+        {
+          "worker_id": "tcp_part1_gpu2_isolated1",
+          "samples": 6997,
+          "peak_cpu_percent": 430.85901235725765,
+          "peak_rss_mib": 11679.08203125,
+          "peak_owned_gpu_mib": {
+            "0": 6.0,
+            "1": 0,
+            "2": 7352.0,
+            "3": 0,
+            "4": 0,
+            "5": 0,
+            "6": 0,
+            "7": 0
+          },
+          "errors": []
+        }
+      ],
+      "archive": {
+        "status": "ready",
+        "started_at": "2026-11-30T21:23:14.156433+00:00",
+        "routes_written": 11,
+        "ended_at": "2026-11-30T21:41:37.541154+00:00",
+        "bytes": 9388891766,
+        "download_name": "20261130_210733-TCP-Bench2Drive_val-10_replay.zip",
+        "viewer_fingerprint": "c42c65d58da34c5be6243e03dbcd59b2422bb69b1893f29bdb925cc376dfbdcb",
+        "task_data_fingerprint": "7a9e5cd9079c234fa403e13df3c3dc4edda35c5a01b24fcfefb2a08cd074a59e"
+      }
+    },
+    "VAD": {
+      "task_id": "20261130_210734-VAD-Bench2Drive_val-10",
+      "valid_official_routes": 10,
+      "expected_routes": 10,
+      "active": false,
+      "names": [
+        "RouteScenario_21992",
+        "RouteScenario_2520",
+        "RouteScenario_17564",
+        "RouteScenario_26537",
+        "RouteScenario_13674",
+        "RouteScenario_11177",
+        "RouteScenario_16390",
+        "RouteScenario_15102",
+        "RouteScenario_22535",
+        "RouteScenario_26872"
+      ],
+      "routes": [
+        {
+          "route_id": "route_3_rep0_2602870_b7f458",
+          "route_name": "RouteScenario_21992",
+          "worker_id": "vad_part1_gpu0_isolated1",
+          "scenario": [
+            "VehicleOpensDoorTwoWays_1"
+          ],
+          "frames": 4000,
+          "images": 5600,
+          "prediction_frames": 4000,
+          "pedestrian_frames": 0,
+          "traffic_light_states": [],
+          "sensor_mismatch_frames": 0,
+          "bev_quality_warning": null,
+          "duration_game_s": 200.05,
+          "duration_system_s": 10674.963,
+          "termination_kind": "official_4000_tick_budget",
+          "official_status": "Failed - TickRuntime",
+          "scores": {
+            "score_route": 40.94,
+            "score_penalty": 1.0,
+            "score_composed": 40.94
+          },
+          "errors": [],
+          "video_export": {
+            "status": "ready",
+            "started_at": "2026-11-30T20:43:11.036376+00:00",
+            "frames": 2001,
+            "layout": {
+              "main_sensor": "CAM_FRONT",
+              "bev_sensor": "bev",
+              "include_other_cameras": false,
+              "include_world_map": false,
+              "include_model_prediction": false,
+              "include_controls": true
+            },
+            "presentation_version": 3,
+            "timing": "recorded simulation time; repeated visual states are explicit frame holds",
+            "total_frames": 2001,
+            "ended_at": "2026-11-30T20:45:47.294090+00:00",
+            "fps": 10,
+            "duration_seconds": 200.1,
+            "bytes": 17494064
+          }
+        },
+        {
+          "route_id": "route_3_rep0_2729535_798b18",
+          "route_name": "RouteScenario_2520",
+          "worker_id": "vad_part0_gpu1_isolated2",
+          "scenario": [
+            "ConstructionObstacle_1"
+          ],
+          "frames": 4000,
+          "images": 5600,
+          "prediction_frames": 4000,
+          "pedestrian_frames": 0,
+          "traffic_light_states": [
+            "Green",
+            "Red",
+            "Yellow"
+          ],
+          "sensor_mismatch_frames": 0,
+          "bev_quality_warning": null,
+          "duration_game_s": 200.05,
+          "duration_system_s": 11841.962,
+          "termination_kind": "official_4000_tick_budget",
+          "official_status": "Failed - TickRuntime",
+          "scores": {
+            "score_route": 36.15,
+            "score_penalty": 0.65,
+            "score_composed": 23.4975
+          },
+          "errors": [],
+          "video_export": {
+            "status": "ready",
+            "started_at": "2026-11-30T20:45:47.378486+00:00",
+            "frames": 2001,
+            "layout": {
+              "main_sensor": "CAM_FRONT",
+              "bev_sensor": "bev",
+              "include_other_cameras": false,
+              "include_world_map": false,
+              "include_model_prediction": false,
+              "include_controls": true
+            },
+            "presentation_version": 3,
+            "timing": "recorded simulation time; repeated visual states are explicit frame holds",
+            "total_frames": 2001,
+            "ended_at": "2026-11-30T20:48:27.234274+00:00",
+            "fps": 10,
+            "duration_seconds": 200.1,
+            "bytes": 39272984
+          }
+        },
+        {
+          "route_id": "route_4_rep0_2602870_85d474",
+          "route_name": "RouteScenario_17564",
+          "worker_id": "vad_part1_gpu0_isolated1",
+          "scenario": [
+            "SequentialLaneChange_1"
+          ],
+          "frames": 384,
+          "images": 539,
+          "prediction_frames": 384,
+          "pedestrian_frames": 0,
+          "traffic_light_states": [],
+          "sensor_mismatch_frames": 0,
+          "bev_quality_warning": null,
+          "duration_game_s": 19.2,
+          "duration_system_s": 1206.252,
+          "termination_kind": "official_scenario_terminal",
+          "official_status": "Completed",
+          "scores": {
+            "score_route": 100,
+            "score_penalty": 0.338861,
+            "score_composed": 33.886103
+          },
+          "errors": [],
+          "video_export": {
+            "status": "ready",
+            "started_at": "2026-11-30T21:05:06.531670+00:00",
+            "frames": 193,
+            "layout": {
+              "main_sensor": "CAM_FRONT",
+              "bev_sensor": "bev",
+              "include_other_cameras": false,
+              "include_world_map": false,
+              "include_model_prediction": false,
+              "include_controls": true
+            },
+            "presentation_version": 3,
+            "timing": "recorded simulation time; repeated visual states are explicit frame holds",
+            "total_frames": 193,
+            "ended_at": "2026-11-30T21:05:22.606690+00:00",
+            "fps": 10,
+            "duration_seconds": 19.3,
+            "bytes": 7614149
+          }
+        },
+        {
+          "route_id": "route_4_rep0_2729535_7233b2",
+          "route_name": "RouteScenario_26537",
+          "worker_id": "vad_part0_gpu1_isolated2",
+          "scenario": [
+            "ParkingExit_1"
+          ],
+          "frames": 452,
+          "images": 637,
+          "prediction_frames": 452,
+          "pedestrian_frames": 0,
+          "traffic_light_states": [],
+          "sensor_mismatch_frames": 0,
+          "bev_quality_warning": null,
+          "duration_game_s": 22.6,
+          "duration_system_s": 1306.351,
+          "termination_kind": "official_scenario_terminal",
+          "official_status": "Completed",
+          "scores": {
+            "score_route": 100,
+            "score_penalty": 1.0,
+            "score_composed": 100.0
+          },
+          "errors": [],
+          "video_export": {
+            "status": "ready",
+            "started_at": "2026-11-30T21:05:22.845546+00:00",
+            "frames": 227,
+            "layout": {
+              "main_sensor": "CAM_FRONT",
+              "bev_sensor": "bev",
+              "include_other_cameras": false,
+              "include_world_map": false,
+              "include_model_prediction": false,
+              "include_controls": true
+            },
+            "presentation_version": 3,
+            "timing": "recorded simulation time; repeated visual states are explicit frame holds",
+            "total_frames": 227,
+            "ended_at": "2026-11-30T21:05:40.811766+00:00",
+            "fps": 10,
+            "duration_seconds": 22.7,
+            "bytes": 8144366
+          }
+        },
+        {
+          "route_id": "route_0_rep0_2495005_b7b002",
+          "route_name": "RouteScenario_13674",
+          "worker_id": "vad_part0_gpu1_isolated1",
+          "scenario": [
+            "PedestrianCrossing_1"
+          ],
+          "frames": 1306,
+          "images": 1834,
+          "prediction_frames": 1306,
+          "pedestrian_frames": 1247,
+          "traffic_light_states": [
+            "Green",
+            "Red",
+            "Yellow"
+          ],
+          "sensor_mismatch_frames": 0,
+          "bev_quality_warning": "此尝试使用早期BEV曝光设置，画面可能偏暗，原始记录保留；新启动已改为保留曝光、仅去除模糊。",
+          "duration_game_s": 65.3,
+          "duration_system_s": 3637.027,
+          "termination_kind": "official_scenario_terminal",
+          "official_status": "Failed - Agent got blocked",
+          "scores": {
+            "score_route": 13.26,
+            "score_penalty": 1.0,
+            "score_composed": 13.26
+          },
+          "errors": [],
+          "video_export": {
+            "status": "ready",
+            "started_at": "2026-11-30T18:30:20.574139+00:00",
+            "frames": 654,
+            "layout": {
+              "main_sensor": "CAM_FRONT",
+              "bev_sensor": "bev",
+              "include_other_cameras": false,
+              "include_world_map": false,
+              "include_model_prediction": false,
+              "include_controls": true
+            },
+            "presentation_version": 3,
+            "timing": "recorded simulation time; repeated visual states are explicit frame holds",
+            "total_frames": 654,
+            "ended_at": "2026-11-30T18:31:07.373994+00:00",
+            "fps": 10,
+            "duration_seconds": 65.4,
+            "bytes": 5013154
+          }
+        },
+        {
+          "route_id": "route_0_rep0_2602870_6bbde3",
+          "route_name": "RouteScenario_11177",
+          "worker_id": "vad_part1_gpu0_isolated1",
+          "scenario": [
+            "VehicleTurningRoutePedestrian_1"
+          ],
+          "frames": 1120,
+          "images": 1568,
+          "prediction_frames": 1120,
+          "pedestrian_frames": 1082,
+          "traffic_light_states": [
+            "Green",
+            "Red",
+            "Yellow"
+          ],
+          "sensor_mismatch_frames": 0,
+          "bev_quality_warning": null,
+          "duration_game_s": 56.0,
+          "duration_system_s": 3164.523,
+          "termination_kind": "official_scenario_terminal",
+          "official_status": "Completed",
+          "scores": {
+            "score_route": 100,
+            "score_penalty": 1.0,
+            "score_composed": 100.0
+          },
+          "errors": [],
+          "video_export": {
+            "status": "ready",
+            "started_at": "2026-11-30T18:31:07.414724+00:00",
+            "frames": 561,
+            "layout": {
+              "main_sensor": "CAM_FRONT",
+              "bev_sensor": "bev",
+              "include_other_cameras": false,
+              "include_world_map": false,
+              "include_model_prediction": false,
+              "include_controls": true
+            },
+            "presentation_version": 3,
+            "timing": "recorded simulation time; repeated visual states are explicit frame holds",
+            "total_frames": 561,
+            "ended_at": "2026-11-30T18:31:50.759438+00:00",
+            "fps": 10,
+            "duration_seconds": 56.1,
+            "bytes": 6860913
+          }
+        },
+        {
+          "route_id": "route_1_rep0_2495005_b867ca",
+          "route_name": "RouteScenario_16390",
+          "worker_id": "vad_part0_gpu1_isolated1",
+          "scenario": [
+            "VanillaSignalizedTurnEncounterRedLight_1"
+          ],
+          "frames": 1201,
+          "images": 1687,
+          "prediction_frames": 1201,
+          "pedestrian_frames": 0,
+          "traffic_light_states": [
+            "Green",
+            "Red",
+            "Yellow"
+          ],
+          "sensor_mismatch_frames": 0,
+          "bev_quality_warning": "此尝试使用早期BEV曝光设置，画面可能偏暗，原始记录保留；新启动已改为保留曝光、仅去除模糊。",
+          "duration_game_s": 60.05,
+          "duration_system_s": 3376.834,
+          "termination_kind": "official_scenario_terminal",
+          "official_status": "Failed - Agent got blocked",
+          "scores": {
+            "score_route": 0,
+            "score_penalty": 1.0,
+            "score_composed": 0.0
+          },
+          "errors": [],
+          "video_export": {
+            "status": "ready",
+            "started_at": "2026-11-30T18:31:50.798763+00:00",
+            "frames": 602,
+            "layout": {
+              "main_sensor": "CAM_FRONT",
+              "bev_sensor": "bev",
+              "include_other_cameras": false,
+              "include_world_map": false,
+              "include_model_prediction": false,
+              "include_controls": true
+            },
+            "presentation_version": 3,
+            "timing": "recorded simulation time; repeated visual states are explicit frame holds",
+            "total_frames": 602,
+            "ended_at": "2026-11-30T18:32:35.442345+00:00",
+            "fps": 10,
+            "duration_seconds": 60.2,
+            "bytes": 3827444
+          }
+        },
+        {
+          "route_id": "route_1_rep0_2602870_e7a7b2",
+          "route_name": "RouteScenario_15102",
+          "worker_id": "vad_part1_gpu0_isolated1",
+          "scenario": [
+            "VanillaSignalizedTurnEncounterGreenLight_1"
+          ],
+          "frames": 1201,
+          "images": 1687,
+          "prediction_frames": 1201,
+          "pedestrian_frames": 0,
+          "traffic_light_states": [
+            "Green",
+            "Red",
+            "Yellow"
+          ],
+          "sensor_mismatch_frames": 0,
+          "bev_quality_warning": null,
+          "duration_game_s": 60.05,
+          "duration_system_s": 3547.235,
+          "termination_kind": "official_scenario_terminal",
+          "official_status": "Failed - Agent got blocked",
+          "scores": {
+            "score_route": 0.0,
+            "score_penalty": 1.0,
+            "score_composed": 0.0
+          },
+          "errors": [],
+          "video_export": {
+            "status": "ready",
+            "started_at": "2026-11-30T18:32:35.479524+00:00",
+            "frames": 602,
+            "layout": {
+              "main_sensor": "CAM_FRONT",
+              "bev_sensor": "bev",
+              "include_other_cameras": false,
+              "include_world_map": false,
+              "include_model_prediction": false,
+              "include_controls": true
+            },
+            "presentation_version": 3,
+            "timing": "recorded simulation time; repeated visual states are explicit frame holds",
+            "total_frames": 602,
+            "ended_at": "2026-11-30T18:33:20.275715+00:00",
+            "fps": 10,
+            "duration_seconds": 60.2,
+            "bytes": 11131888
+          }
+        },
+        {
+          "route_id": "route_2_rep0_2602870_604647",
+          "route_name": "RouteScenario_22535",
+          "worker_id": "vad_part1_gpu0_isolated1",
+          "scenario": [
+            "StaticCutIn_1"
+          ],
+          "frames": 490,
+          "images": 686,
+          "prediction_frames": 490,
+          "pedestrian_frames": 0,
+          "traffic_light_states": [],
+          "sensor_mismatch_frames": 0,
+          "bev_quality_warning": null,
+          "duration_game_s": 24.5,
+          "duration_system_s": 1518.654,
+          "termination_kind": "official_scenario_terminal",
+          "official_status": "Completed",
+          "scores": {
+            "score_route": 100,
+            "score_penalty": 1.0,
+            "score_composed": 100.0
+          },
+          "errors": [],
+          "video_export": {
+            "status": "ready",
+            "started_at": "2026-11-30T18:33:20.315939+00:00",
+            "frames": 246,
+            "layout": {
+              "main_sensor": "CAM_FRONT",
+              "bev_sensor": "bev",
+              "include_other_cameras": false,
+              "include_world_map": false,
+              "include_model_prediction": false,
+              "include_controls": true
+            },
+            "presentation_version": 3,
+            "timing": "recorded simulation time; repeated visual states are explicit frame holds",
+            "total_frames": 246,
+            "ended_at": "2026-11-30T18:33:39.753419+00:00",
+            "fps": 10,
+            "duration_seconds": 24.6,
+            "bytes": 6159958
+          }
+        },
+        {
+          "route_id": "route_2_rep0_2495005_2a0c12",
+          "route_name": "RouteScenario_26872",
+          "worker_id": "vad_part0_gpu1_isolated1",
+          "scenario": [
+            "NonSignalizedJunctionLeftTurn_1"
+          ],
+          "frames": 366,
+          "images": 518,
+          "prediction_frames": 366,
+          "pedestrian_frames": 0,
+          "traffic_light_states": [],
+          "sensor_mismatch_frames": 0,
+          "bev_quality_warning": "此尝试使用早期BEV曝光设置，画面可能偏暗，原始记录保留；新启动已改为保留曝光、仅去除模糊。",
+          "duration_game_s": 18.3,
+          "duration_system_s": 613.689,
+          "termination_kind": "official_scenario_terminal",
+          "official_status": "Completed",
+          "scores": {
+            "score_route": 100,
+            "score_penalty": 0.662112,
+            "score_composed": 66.211201
+          },
+          "errors": [],
+          "video_export": {
+            "status": "ready",
+            "started_at": "2026-11-30T18:33:39.781557+00:00",
+            "frames": 184,
+            "layout": {
+              "main_sensor": "CAM_FRONT",
+              "bev_sensor": "bev",
+              "include_other_cameras": false,
+              "include_world_map": false,
+              "include_model_prediction": false,
+              "include_controls": true
+            },
+            "presentation_version": 3,
+            "timing": "recorded simulation time; repeated visual states are explicit frame holds",
+            "total_frames": 184,
+            "ended_at": "2026-11-30T18:33:52.342080+00:00",
+            "fps": 10,
+            "duration_seconds": 18.4,
+            "bytes": 1627364
+          }
+        }
+      ],
+      "driving_completed": 5,
+      "mean_scores": {
+        "score_composed": 47.7794804,
+        "score_route": 59.035,
+        "score_penalty": 0.8650973
+      },
+      "resource_checks": [
+        {
+          "worker_id": "vad_part0_gpu1_isolated1",
+          "samples": 5765,
+          "peak_cpu_percent": 1350.3585415924028,
+          "peak_rss_mib": 10859.73046875,
+          "peak_owned_gpu_mib": {
+            "0": 6.0,
+            "1": 9368.0,
+            "2": 0,
+            "3": 0,
+            "4": 0,
+            "5": 0,
+            "6": 0,
+            "7": 0
+          },
+          "errors": []
+        },
+        {
+          "worker_id": "vad_part0_gpu1_isolated2",
+          "samples": 6448,
+          "peak_cpu_percent": 780.3027435625027,
+          "peak_rss_mib": 11092.26953125,
+          "peak_owned_gpu_mib": {
+            "0": 6.0,
+            "1": 9030.0,
+            "2": 0,
+            "3": 0,
+            "4": 0,
+            "5": 0,
+            "6": 0,
+            "7": 0
+          },
+          "errors": []
+        },
+        {
+          "worker_id": "vad_part1_gpu0_isolated1",
+          "samples": 9953,
+          "peak_cpu_percent": 437.45932887903274,
+          "peak_rss_mib": 12451.78125,
+          "peak_owned_gpu_mib": {
+            "0": 9326.0,
+            "1": 0,
+            "2": 0,
+            "3": 0,
+            "4": 0,
+            "5": 0,
+            "6": 0,
+            "7": 0
+          },
+          "errors": []
+        }
+      ],
+      "archive": {
+        "status": "ready",
+        "started_at": "2026-11-30T21:23:14.156556+00:00",
+        "routes_written": 13,
+        "ended_at": "2026-11-30T21:38:22.482301+00:00",
+        "bytes": 8393867571,
+        "download_name": "20261130_210734-VAD-Bench2Drive_val-10_replay.zip",
+        "viewer_fingerprint": "c42c65d58da34c5be6243e03dbcd59b2422bb69b1893f29bdb925cc376dfbdcb",
+        "task_data_fingerprint": "2a10d38297ec26ef6fc886eb517d001d8ad875d27f1230c63945895524fe2795"
+      }
+    }
+  },
+  "errors": [],
+  "commands": [
+    {
+      "model": "TCP",
+      "partition": 0,
+      "gpu": 3,
+      "minimum_free_mib": 16384,
+      "command_path": "/shareNFS_40/24_ZhangXin/outputs/e2e_ad_show_acceptance_20261130/tcp_part0_gpu0_retry_gpu3/command.sh",
+      "command": "#!/usr/bin/env bash\nset -eo pipefail\ncd /shareNFS_40/24_ZhangXin\nsource environments/activate_anaconda.sh\nconda activate study_b2d\nsource environments/simulator/activate_carla_graphics.sh\nulimit -c 0\nexport OMP_NUM_THREADS=4 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=4\nexport HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1\nexport RECORD_PATH=\nexport WORK_DIR=/shareNFS_40/24_ZhangXin/projects/000_starting_task/study_repositoryies/Bench2DriveZoo\nexport PYTHONPATH=/shareNFS_40/24_ZhangXin/projects/000_starting_task/study_repositoryies:/shareNFS_40/24_ZhangXin/projects/000_starting_task/study_repositoryies/Bench2DriveZoo/tcp:/shareNFS_40/24_ZhangXin/projects/000_starting_task/study_repositoryies/Bench2DriveZoo/tcp/team_code\ncd /shareNFS_40/24_ZhangXin/projects/000_starting_task/study_repositoryies/deployment/evaluation/Bench2Drive\nbash /shareNFS_40/24_ZhangXin/E2E-AD-show/001-bench2drive/b2d-show.sh run --profile bench2drive_0915 --model TCP --dataset Bench2Drive_val --count 10 --kind evaluation --task-id 20261130_210733-TCP-Bench2Drive_val-10 --worker-id tcp_part0_gpu0_retry_gpu3 --adapter /shareNFS_40/24_ZhangXin/outputs/e2e_ad_show_acceptance_20261130/user_adapter.py -- bash leaderboard/scripts/run_evaluation.sh 32610 32710 True /shareNFS_40/24_ZhangXin/outputs/e2e_ad_show_acceptance_20261130/routes_0.xml /shareNFS_40/24_ZhangXin/projects/000_starting_task/study_repositoryies/Bench2DriveZoo/tcp/team_code/tcp_b2d_agent.py /shareNFS_40/24_ZhangXin/projects/000_starting_task/study_repositoryies/Bench2DriveZoo/ckpts/tcp_b2d.ckpt+tcp_part0_gpu0 /shareNFS_40/24_ZhangXin/outputs/e2e_ad_show_acceptance_20261130/tcp_part0_gpu0_retry_gpu3/official_result.json /shareNFS_40/24_ZhangXin/outputs/e2e_ad_show_acceptance_20261130/tcp_part0_gpu0_retry_gpu3/artifacts only_traj 3\n",
+      "exit_code": 0
+    },
+    {
+      "model": "VAD",
+      "partition": 0,
+      "gpu": 1,
+      "minimum_free_mib": 28672,
+      "command_path": "/shareNFS_40/24_ZhangXin/outputs/e2e_ad_show_acceptance_20261130/vad_part0_gpu1_isolated2/command.sh",
+      "command": "#!/usr/bin/env bash\nset -eo pipefail\ncd /shareNFS_40/24_ZhangXin\nsource environments/activate_anaconda.sh\nconda activate study_b2d\nsource environments/simulator/activate_carla_graphics.sh\nulimit -c 0\nexport OMP_NUM_THREADS=4 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=4\nexport HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1\nexport RECORD_PATH=\nexport WORK_DIR=/shareNFS_40/24_ZhangXin/projects/000_starting_task/study_repositoryies/Bench2DriveZoo\nexport PYTHONPATH=/shareNFS_40/24_ZhangXin/projects/000_starting_task/study_repositoryies:/shareNFS_40/24_ZhangXin/projects/000_starting_task/study_repositoryies/Bench2DriveZoo:/shareNFS_40/24_ZhangXin/projects/000_starting_task/study_repositoryies/Bench2DriveZoo/team_code\ncd /shareNFS_40/24_ZhangXin/projects/000_starting_task/study_repositoryies/deployment/evaluation/Bench2Drive\nbash /shareNFS_40/24_ZhangXin/E2E-AD-show/001-bench2drive/b2d-show.sh run --profile bench2drive_0915 --model VAD --dataset Bench2Drive_val --count 10 --kind evaluation --task-id 20261130_210734-VAD-Bench2Drive_val-10 --worker-id vad_part0_gpu1_isolated2 --adapter /shareNFS_40/24_ZhangXin/outputs/e2e_ad_show_acceptance_20261130/user_adapter.py -- bash leaderboard/scripts/run_evaluation.sh 33410 33510 True /shareNFS_40/24_ZhangXin/outputs/e2e_ad_show_acceptance_20261130/routes_0.xml /shareNFS_40/24_ZhangXin/projects/000_starting_task/study_repositoryies/Bench2DriveZoo/team_code/vad_b2d_agent.py /shareNFS_40/24_ZhangXin/projects/000_starting_task/study_repositoryies/Bench2DriveZoo/adzoo/vad/configs/VAD/VAD_base_e2e_b2d.py+/shareNFS_40/24_ZhangXin/projects/000_starting_task/study_repositoryies/Bench2DriveZoo/ckpts/vad_b2d_base.pth+vad_part0_gpu1 /shareNFS_40/24_ZhangXin/outputs/e2e_ad_show_acceptance_20261130/valid_partitions/vad_part0/official_result.json /shareNFS_40/24_ZhangXin/outputs/e2e_ad_show_acceptance_20261130/valid_partitions/vad_part0/artifacts only_traj 1\n",
+      "exit_code": 0
+    },
+    {
+      "model": "TCP",
+      "partition": 1,
+      "gpu": 2,
+      "minimum_free_mib": 16384,
+      "command_path": "/shareNFS_40/24_ZhangXin/outputs/e2e_ad_show_acceptance_20261130/tcp_part1_gpu2_isolated1/command.sh",
+      "command": "#!/usr/bin/env bash\nset -eo pipefail\ncd /shareNFS_40/24_ZhangXin\nsource environments/activate_anaconda.sh\nconda activate study_b2d\nsource environments/simulator/activate_carla_graphics.sh\nulimit -c 0\nexport OMP_NUM_THREADS=4 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=4\nexport HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1\nexport RECORD_PATH=\nexport WORK_DIR=/shareNFS_40/24_ZhangXin/projects/000_starting_task/study_repositoryies/Bench2DriveZoo\nexport PYTHONPATH=/shareNFS_40/24_ZhangXin/projects/000_starting_task/study_repositoryies:/shareNFS_40/24_ZhangXin/projects/000_starting_task/study_repositoryies/Bench2DriveZoo/tcp:/shareNFS_40/24_ZhangXin/projects/000_starting_task/study_repositoryies/Bench2DriveZoo/tcp/team_code\ncd /shareNFS_40/24_ZhangXin/projects/000_starting_task/study_repositoryies/deployment/evaluation/Bench2Drive\nbash /shareNFS_40/24_ZhangXin/E2E-AD-show/001-bench2drive/b2d-show.sh run --profile bench2drive_0915 --model TCP --dataset Bench2Drive_val --count 10 --kind evaluation --task-id 20261130_210733-TCP-Bench2Drive_val-10 --worker-id tcp_part1_gpu2_isolated1 --adapter /shareNFS_40/24_ZhangXin/outputs/e2e_ad_show_acceptance_20261130/user_adapter.py -- bash leaderboard/scripts/run_evaluation.sh 33610 33710 True /shareNFS_40/24_ZhangXin/outputs/e2e_ad_show_acceptance_20261130/routes_1.xml /shareNFS_40/24_ZhangXin/projects/000_starting_task/study_repositoryies/Bench2DriveZoo/tcp/team_code/tcp_b2d_agent.py /shareNFS_40/24_ZhangXin/projects/000_starting_task/study_repositoryies/Bench2DriveZoo/ckpts/tcp_b2d.ckpt+tcp_part1_gpu1 /shareNFS_40/24_ZhangXin/outputs/e2e_ad_show_acceptance_20261130/valid_partitions/tcp_part1/official_result.json /shareNFS_40/24_ZhangXin/outputs/e2e_ad_show_acceptance_20261130/valid_partitions/tcp_part1/artifacts only_traj 2\n",
+      "exit_code": 0
+    },
+    {
+      "model": "VAD",
+      "partition": 1,
+      "gpu": 0,
+      "minimum_free_mib": 28672,
+      "command_path": "/shareNFS_40/24_ZhangXin/outputs/e2e_ad_show_acceptance_20261130/vad_part1_gpu0_isolated1/command.sh",
+      "command": "#!/usr/bin/env bash\nset -eo pipefail\ncd /shareNFS_40/24_ZhangXin\nsource environments/activate_anaconda.sh\nconda activate study_b2d\nsource environments/simulator/activate_carla_graphics.sh\nulimit -c 0\nexport OMP_NUM_THREADS=4 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=4\nexport HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1\nexport RECORD_PATH=\nexport WORK_DIR=/shareNFS_40/24_ZhangXin/projects/000_starting_task/study_repositoryies/Bench2DriveZoo\nexport PYTHONPATH=/shareNFS_40/24_ZhangXin/projects/000_starting_task/study_repositoryies:/shareNFS_40/24_ZhangXin/projects/000_starting_task/study_repositoryies/Bench2DriveZoo:/shareNFS_40/24_ZhangXin/projects/000_starting_task/study_repositoryies/Bench2DriveZoo/team_code\ncd /shareNFS_40/24_ZhangXin/projects/000_starting_task/study_repositoryies/deployment/evaluation/Bench2Drive\nbash /shareNFS_40/24_ZhangXin/E2E-AD-show/001-bench2drive/b2d-show.sh run --profile bench2drive_0915 --model VAD --dataset Bench2Drive_val --count 10 --kind evaluation --task-id 20261130_210734-VAD-Bench2Drive_val-10 --worker-id vad_part1_gpu0_isolated1 --adapter /shareNFS_40/24_ZhangXin/outputs/e2e_ad_show_acceptance_20261130/user_adapter.py -- bash leaderboard/scripts/run_evaluation.sh 33810 33910 True /shareNFS_40/24_ZhangXin/outputs/e2e_ad_show_acceptance_20261130/routes_1.xml /shareNFS_40/24_ZhangXin/projects/000_starting_task/study_repositoryies/Bench2DriveZoo/team_code/vad_b2d_agent.py /shareNFS_40/24_ZhangXin/projects/000_starting_task/study_repositoryies/Bench2DriveZoo/adzoo/vad/configs/VAD/VAD_base_e2e_b2d.py+/shareNFS_40/24_ZhangXin/projects/000_starting_task/study_repositoryies/Bench2DriveZoo/ckpts/vad_b2d_base.pth+vad_part1_gpu0 /shareNFS_40/24_ZhangXin/outputs/e2e_ad_show_acceptance_20261130/valid_partitions/vad_part1/official_result.json /shareNFS_40/24_ZhangXin/outputs/e2e_ad_show_acceptance_20261130/valid_partitions/vad_part1/artifacts only_traj 0\n",
+      "exit_code": 0
+    }
+  ],
+  "limitations": [
+    "早期worker的BEV原始图曝光偏暗；保留历史数据，不做伪修复。新worker保留曝光与tone mapping，只去模糊。",
+    "离线ZIP校验内容、资源路径与CRC；本机浏览器自动化策略限制Windows file://交互，未将其计为自动化通过。",
+    "VAD保存6条原始候选轨迹，不猜测选中分支；未发布的字段明确显示未采集。",
+    "场景入选不等于每个模型驶到全部交互触发位置；实际行人帧与灯态逐路线报告。",
+    "官方AgentBlocked、违规和4000 tick预算终态均保留；完成运行与驾驶成功分开。"
+  ],
+  "execution_history": [
+    {
+      "model": "VAD",
+      "partition": 0,
+      "previous_attempts": [
+        {
+          "worker_id": "vad_part0_gpu1_isolated1",
+          "gpu": 1,
+          "exit_code": 137,
+          "command_path": "/shareNFS_40/24_ZhangXin/outputs/e2e_ad_show_acceptance_20261130/vad_part0_gpu1_isolated1/command.sh",
+          "command": "#!/usr/bin/env bash\nset -eo pipefail\ncd /shareNFS_40/24_ZhangXin\nsource environments/activate_anaconda.sh\nconda activate study_b2d\nsource environments/simulator/activate_carla_graphics.sh\nulimit -c 0\nexport OMP_NUM_THREADS=4 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=4\nexport HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1\nexport RECORD_PATH=\nexport WORK_DIR=/shareNFS_40/24_ZhangXin/projects/000_starting_task/study_repositoryies/Bench2DriveZoo\nexport PYTHONPATH=/shareNFS_40/24_ZhangXin/projects/000_starting_task/study_repositoryies:/shareNFS_40/24_ZhangXin/projects/000_starting_task/study_repositoryies/Bench2DriveZoo:/shareNFS_40/24_ZhangXin/projects/000_starting_task/study_repositoryies/Bench2DriveZoo/team_code\ncd /shareNFS_40/24_ZhangXin/projects/000_starting_task/study_repositoryies/deployment/evaluation/Bench2Drive\nbash /shareNFS_40/24_ZhangXin/E2E-AD-show/001-bench2drive/b2d-show.sh run --profile bench2drive_0915 --model VAD --dataset Bench2Drive_val --count 10 --kind evaluation --task-id 20261130_210734-VAD-Bench2Drive_val-10 --worker-id vad_part0_gpu1_isolated1 --adapter /shareNFS_40/24_ZhangXin/outputs/e2e_ad_show_acceptance_20261130/user_adapter.py -- bash leaderboard/scripts/run_evaluation.sh 33410 33510 True /shareNFS_40/24_ZhangXin/outputs/e2e_ad_show_acceptance_20261130/routes_0.xml /shareNFS_40/24_ZhangXin/projects/000_starting_task/study_repositoryies/Bench2DriveZoo/team_code/vad_b2d_agent.py /shareNFS_40/24_ZhangXin/projects/000_starting_task/study_repositoryies/Bench2DriveZoo/adzoo/vad/configs/VAD/VAD_base_e2e_b2d.py+/shareNFS_40/24_ZhangXin/projects/000_starting_task/study_repositoryies/Bench2DriveZoo/ckpts/vad_b2d_base.pth+vad_part0_gpu1 /shareNFS_40/24_ZhangXin/outputs/e2e_ad_show_acceptance_20261130/valid_partitions/vad_part0/official_result.json /shareNFS_40/24_ZhangXin/outputs/e2e_ad_show_acceptance_20261130/valid_partitions/vad_part0/artifacts only_traj 1\n"
+        }
+      ]
+    }
+  ]
+}

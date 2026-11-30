@@ -1,12 +1,23 @@
-# Local configuration and runtime state never belong in source control.
-.venv/
-.assets/
-__pycache__/
-*.pyc
-*.egg-info/
-build/
-dist/
-outputs/
-config/service.json
-config/sources.json
-config/legacy/*.json
+# 环境、模型资产与逐帧运行缓存由各使用者自行管理。
+**/__pycache__/
+**/*.py[cod]
+**/.pytest_cache/
+**/.venv/
+**/venv/
+**/runs/
+**/state/
+**/engine_cache/
+**/checkpoints/
+**/weights/
+**/*.pth
+**/*.pt
+**/*.ckpt
+**/*.onnx
+**/config/default.json
+**/config/*.local.json
+**/validation/
+**/task_plan.md
+**/progress.md
+**/findings.md
+**/*.tmp
+**/*.partial.*

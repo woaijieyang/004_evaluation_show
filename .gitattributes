@@ -1,2 +1,8 @@
-# Preserve the verified source bytes on all platforms.
-* -text
+* text=auto
+*.sh text eol=lf
+*.py text eol=lf
+*.js text eol=lf
+*.css text eol=lf
+*.html text eol=lf
+*.json text eol=lf
+*.md text eol=lf

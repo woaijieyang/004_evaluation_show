@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "workspace_root": "..",
+  "storage_root": "./runs",
+  "service": {"host": "127.0.0.1", "port": 29530, "poll_ms": 1000},
+  "capture": {
+    "image_hz": 4, "max_camera_width": 640, "jpeg_quality": 85,
+    "bev_max_width": 1024, "bev_jpeg_quality": 95,
+    "bev_camera": {"enabled": false, "sensor_id": "bev", "width": 1024, "height": 1024, "disable_blur": true},
+    "max_cameras": 8, "queue_size": 24, "max_route_image_mb": 2048,
+    "map_waypoint_spacing_m": 5, "actor_radius_m": 65, "max_actors": 48
+  },
+  "retention": {"keep_latest_tasks": 10, "ttl_hours": 12},
+  "resources": {"enabled": true, "interval_seconds": 2},
+  "video": {"main_sensor": "CAM_FRONT", "bev_sensor": "bev", "include_other_cameras": false, "include_world_map": false, "include_model_prediction": false, "include_controls": true},
+  "profiles": {
+    "bench2drive_0915": {
+      "simulator": "CARLA", "carla_version": "0.9.15", "carla_root": "${CARLA_ROOT}",
+      "benchmark": "Bench2Drive", "benchmark_version": "set-to-your-checkout-commit",
+      "benchmark_root": "${BENCH2DRIVE_ROOT}", "integration": "leaderboard_b2d",
+      "supported_carla_versions": ["0.9.15"], "scope_engine_cleanup": true,
+      "engine_extra_args": ["-quality-level=Low"]
+    },
+    "custom_sdk": {
+      "simulator": "CARLA", "carla_version": "0.9.15", "carla_root": "${CARLA_ROOT}",
+      "benchmark": "custom", "benchmark_version": "user-defined", "benchmark_root": "",
+      "integration": "sdk", "supported_carla_versions": ["0.9.15"],
+      "scope_engine_cleanup": false, "engine_extra_args": []
+    }
+  }
+}

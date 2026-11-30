@@ -1,0 +1,22 @@
+{
+  "role": "photometry component check only, not formal model evaluation",
+  "weather": "WeatherParameters(cloudiness=10.000000, precipitation=0.000000, precipitation_deposits=0.000000, wind_intensity=10.000000, sun_azimuth_angle=80.000000, sun_altitude_angle=45.000000, fog_density=10.000000, fog_distance=85.000000, fog_falloff=0.003000, wetness=0.000000, scattering_intensity=1.000000, mie_scattering_scale=0.030000, rayleigh_scattering_scale=0.033100, dust_storm=0.000000)",
+  "frame": 1998,
+  "images": {
+    "old": {
+      "mean": 23.297306060791016,
+      "black_fraction": 0.6734504699707031,
+      "white_fraction": 0.008107185363769531
+    },
+    "post_on": {
+      "mean": 159.34043788909912,
+      "black_fraction": 0.0002384185791015625,
+      "white_fraction": 0.010417938232421875
+    },
+    "focused": {
+      "mean": 159.34043788909912,
+      "black_fraction": 0.0002384185791015625,
+      "white_fraction": 0.010417938232421875
+    }
+  }
+}
