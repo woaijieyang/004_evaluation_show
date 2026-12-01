@@ -186,8 +186,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def get(self):
         url = urlparse(self.path); path = unquote(url.path); query = parse_qs(url.query)
-        if path in ['/', '/app.js', '/style.css']:
-            return self.file(HOME / 'web' / {'/':'index.html', '/app.js':'app.js', '/style.css':'style.css'}[path])
+        if path in ['/', '/app.js', '/scene.js', '/style.css']:
+            return self.file(HOME / 'web' / {'/':'index.html', '/app.js':'app.js', '/scene.js':'scene.js', '/style.css':'style.css'}[path])
         if path in ['/GPU-CPU-usage-record/panel.js', '/GPU-CPU-usage-record/panel.css']:
             return self.file(HOME/path.lstrip('/'))
         if path == '/api/health':

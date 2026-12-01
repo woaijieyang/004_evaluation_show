@@ -65,3 +65,53 @@ test('Perfect and Completed both count as completion; invalid attempts are exclu
  assert.match(nodes.benchmarkReceipt.textContent,/车辆完成路线 2 条/);
  assert.equal(nodes.benchmarkDs.textContent,'50.00');
 });
+
+test('playback follows elapsed time at every requested speed despite a slow render',async()=>{
+ const begin=source.indexOf('async function animate(time)'),end=source.indexOf("\n$('followBtn')",begin);
+ assert.ok(begin>=0&&end>begin);
+ const helper=source.match(/function playbackFrameIndex\(frames,target\)\{[\s\S]*?\n\}/)?.[0]||'';
+ for(const rate of [0.5,0.75,1,1.25,1.5,2,2.5,5]){
+  const state={playing:true,frames:Array.from({length:201},(_,i)=>({sim_time:i/20})),index:0,lastPlayback:0,generation:1};
+  const nodes={playSpeed:{value:String(rate)},playBtn:{},playbackMode:{}};
+  const context={state,$:id=>nodes[id]||(nodes[id]={}),requestAnimationFrame:()=>{},notice:()=>{},display:async index=>{state.index=index;},document:{getElementById:id=>nodes[id]}};
+  vm.createContext(context);vm.runInContext(helper+'\n'+source.slice(begin,end)+';this.advance=animate;',context);
+  await context.advance(1000);await context.advance(2000);
+  assert.equal(state.index,rate*20,rate+'x should advance by simulation time instead of one frame');
+ }
+});
+test('Space on a disclosure retains native expand/collapse behavior',()=>{
+ const listener=source.split('\n').find(line=>line.startsWith("document.addEventListener('keydown'"));
+ let handler,plays=0,prevented=0;
+ const context={document:{activeElement:{tagName:'SUMMARY'},querySelector:()=>null,addEventListener:(_event,fn)=>handler=fn},$:()=>({click:()=>plays++}),step:()=>{}};
+ vm.createContext(context);vm.runInContext(listener,context);
+ handler({code:'Space',key:' ',preventDefault:()=>prevented++});
+ assert.equal(plays,0);assert.equal(prevented,0);
+});
+
+
+function sceneFixture(assets){
+ const nodes={},state={frame:{seq:0,display_images:assets},sensor:null,generation:1},context={window:{},Image:class{constructor(){this.naturalWidth=100;}async decode(){};}};
+ vm.createContext(context);vm.runInContext(fs.readFileSync(path.join(__dirname,'../web/scene.js'),'utf8'),context);
+ const node=id=>nodes[id]||(nodes[id]={hidden:true,dataset:{}});
+ const views=context.window.SceneViews.create({state,$:node,assetUrl:(asset,gt=false)=>'asset/'+asset.id+(gt?'?GT':''),value:String});
+ return {nodes,state,views};
+}
+test('one camera slider selects all recorded sensors while the existing GT BEV stays separate',async()=>{
+ const assets=['CAM_FRONT','CAM_BACK','bev'].map((sensor_id,i)=>({sensor_id,id:i+1,seq:0,width:100,height:50,sensor_frame:200}));
+ const f=sceneFixture(assets);await f.views.renderCameras(1);
+ assert.equal(f.nodes.sensorSlider.max,3);assert.equal(f.state.sensor,'CAM_FRONT');
+ assert.equal(f.nodes.bevImage.src,'asset/3?GT');
+ await f.nodes.sensorSlider.oninput({target:{value:'1'}});
+ const chosen=f.state.sensor;assert.notEqual(chosen,'CAM_FRONT');
+ assert.equal(f.nodes.heroImage.src,'asset/'+assets.find(a=>a.sensor_id===chosen).id);
+ f.state.frame.display_images=[...assets].reverse();await f.views.renderCameras(1);
+ assert.equal(f.state.sensor,chosen,'Changing frame asset order must not change selected camera');
+ assert.equal(f.nodes.bevImage.src,'asset/3?GT','Camera selection must not change the BEV pane');
+});
+test('single-camera input is supported without inventing a missing BEV observation',async()=>{
+ const f=sceneFixture([{sensor_id:'rgb_0',id:1,seq:0,width:1024,height:512,sensor_frame:20}]);
+ await f.views.renderCameras(1);
+ assert.equal(f.nodes.sensorSlider.disabled,true);assert.equal(f.nodes.sensorPosition.textContent,'1 / 1');
+ assert.equal(f.nodes.bevImage.hidden,true);assert.equal(f.nodes.bevEmpty.hidden,false);
+ assert.equal(f.nodes.heroImage.src,'asset/1');
+});

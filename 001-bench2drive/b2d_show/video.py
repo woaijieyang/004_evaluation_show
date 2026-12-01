@@ -18,7 +18,7 @@ def viewer_fingerprint():
     '''界面、资源板块与BEV绘制逻辑任一更新，旧离线包均应重新生成。'''
     import hashlib
     from .common import HOME
-    files = ['web/index.html','web/app.js','web/style.css','GPU-CPU-usage-record/panel.js',
+    files = ['web/index.html','web/app.js','web/scene.js','web/style.css','GPU-CPU-usage-record/panel.js',
              'GPU-CPU-usage-record/panel.css','b2d_show/presentation.py']
     return hashlib.sha256(b''.join((HOME/name).read_bytes() for name in files)).hexdigest()
 
@@ -160,11 +160,11 @@ def export_task_archive(run_dir):
                 if line.strip():vl_events.append(json.loads(line))
         manifest={'run':info,'routes_meta':summaries,'routes':{},'vl_events':vl_events,'resources':resource_usage(run_dir, limit=None),'policy':{'keep_latest_tasks':10,'ttl_hours':12},'offline':True}
         with zipfile.ZipFile(partial,'w',compression=zipfile.ZIP_DEFLATED,compresslevel=3,allowZip64=True) as archive:
-            index=(HOME/'web/index.html').read_text().replace('href="/style.css"','href="style.css"').replace('src="/app.js"','src="app.js"').replace('href="/"','href="index.html"')
+            index=(HOME/'web/index.html').read_text().replace('href="/style.css"','href="style.css"').replace('src="/app.js"','src="app.js"').replace('src="/scene.js"','src="scene.js"').replace('href="/"','href="index.html"')
             index=index.replace('href="/GPU-CPU-usage-record/', 'href="GPU-CPU-usage-record/').replace('src="/GPU-CPU-usage-record/', 'src="GPU-CPU-usage-record/')
             index=index.replace('<script src="app.js">','<script src="task-data.js"></script><script src="app.js">')
             archive.writestr('index.html',index)
-            for name in ['app.js','style.css']:archive.write(HOME/'web'/name,name)
+            for name in ['app.js','scene.js','style.css']:archive.write(HOME/'web'/name,name)
             for name in ['panel.js','panel.css']:
                 archive.write(HOME/'GPU-CPU-usage-record'/name,'GPU-CPU-usage-record/'+name)
             archive.writestr('task-data.js','window.E2E_OFFLINE='+json.dumps(manifest,ensure_ascii=True)+';\n')

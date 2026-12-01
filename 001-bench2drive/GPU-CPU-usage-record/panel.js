@@ -23,7 +23,7 @@ window.UsagePanel={
   const rows=(worker?.samples||[]).filter(s=>!at||s.recorded_at<=at).slice(-180);
   const sample=rows.at(-1);
   $('usageEmpty').hidden=Boolean(sample);$('usageContent').hidden=!sample;
-  if(!sample){$('usageState').textContent=workers.length?'所选动作之前尚无资源采样':'本任务暂无资源记录';return;}
+  if(!sample){$('usageState').textContent=workers.length?'所选动作之前尚无资源采样':'本任务暂无资源记录';if($('usageSummary'))$('usageSummary').textContent='暂无采样';return;}
   const num=(n,d=1)=>typeof n==='number'?n.toFixed(d):'—';
   $('usageState').textContent=(at?'动作时刻采样':'最近采样')+' · '+new Date(sample.recorded_at).toLocaleTimeString('zh-CN',{timeZone:'Asia/Singapore',hour12:false});
   $('usageCpu').textContent=num(sample.process_cpu_percent)+'%';
@@ -38,11 +38,17 @@ window.UsagePanel={
   const gpu=sample.gpus?.find(g=>String(g.index)===gpuSelect.value);
   $('usageGpuUtil').textContent=num(gpu?.device_util_percent,0)+'%';
   $('usageGpuMemory').textContent=(gpu?num(gpu.owned_memory_mb/1024,2)+' GiB':'—');
+  if($('usageSummary')){
+   $('usageSummary').textContent=(gpu?'GPU '+gpu.index+' · '+num(gpu.owned_memory_mb/1024,2)+' GiB':'GPU 未采样')+' · CPU '+num(sample.process_cpu_percent,0)+'%';
+   $('usageSummary').title=worker.worker_id+' · '+sample.recorded_at;
+  }
   $('usageGpuNote').textContent=sample.gpu_error||('GPU采样 '+(sample.gpu_sampled_at?new Date(sample.gpu_sampled_at).toLocaleTimeString('zh-CN',{timeZone:'Asia/Singapore',hour12:false}):'—')+' · 整卡显存 '+num((gpu?.device_memory_used_mb??0)/1024,1)+' / '+num((gpu?.device_memory_total_mb??0)/1024,1)+' GiB · 可用 '+(typeof gpu?.device_memory_free_mb==='number'?num(gpu.device_memory_free_mb/1024,1):'未记录')+' GiB · 设备负载包含其他用户');
   const body=$('usageProcesses');body.replaceChildren();
   for(const p of sample.processes||[]){const tr=document.createElement('tr');for(const v of [p.pid,p.name,num(p.cpu_percent)+'%',num(p.rss_mb/1024,2)+' GiB']){const td=document.createElement('td');td.textContent=v;tr.appendChild(td);}body.appendChild(tr);}
-  const canvas=$('usageChart'),rect=canvas.getBoundingClientRect(),ratio=devicePixelRatio||1,w=Math.max(1,rect.width),h=110;
-  canvas.width=w*ratio;canvas.height=h*ratio;const c=canvas.getContext('2d');c.scale(ratio,ratio);c.fillStyle='#f6f9fc';c.fillRect(0,0,w,h);
-  if(rows.length>1){const max=Math.max(100,...rows.map(r=>r.process_cpu_percent));c.strokeStyle='#008b83';c.lineWidth=2.5;c.beginPath();rows.forEach((r,i)=>{const x=10+i*(w-20)/(rows.length-1),y=h-16-r.process_cpu_percent/max*(h-32);i?c.lineTo(x,y):c.moveTo(x,y);});c.stroke();c.fillStyle='#536b7c';c.font='13px sans-serif';c.fillText('CPU · 0—'+Math.ceil(max)+'% · '+rows.length+' 次采样',12,16);}
+  const canvas=$('usageChart'),rect=canvas.getBoundingClientRect();
+  if(rect.width<2||rect.height<2)return;
+  const ratio=devicePixelRatio||1,w=rect.width,h=110;
+  canvas.width=w*ratio;canvas.height=h*ratio;const c=canvas.getContext('2d');c.scale(ratio,ratio);c.fillStyle='#fafbfd';c.fillRect(0,0,w,h);
+  if(rows.length>1){const max=Math.max(100,...rows.map(r=>r.process_cpu_percent));c.strokeStyle='#6d91be';c.lineWidth=1.8;c.beginPath();rows.forEach((r,i)=>{const x=10+i*(w-20)/(rows.length-1),y=h-16-r.process_cpu_percent/max*(h-32);i?c.lineTo(x,y):c.moveTo(x,y);});c.stroke();c.fillStyle='#8895a7';c.font='11px sans-serif';c.fillText('CPU · 0—'+Math.ceil(max)+'% · '+rows.length+' 次采样',12,16);}
  }
 };

@@ -7,24 +7,59 @@ const base=()=>`/api/runs/${encodeURIComponent(state.run)}/routes/${encodeURICom
 function notice(text){$('notice').hidden=!text;$('notice').textContent=text||'';}
 async function api(path,options){if(window.E2E_OFFLINE)return offlineApi(path,options);const response=await fetch(path,options);const value=await response.json();if(!response.ok)throw new Error(value.error||response.statusText);return value;}
 const post=(path,value)=>api(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(value)});
-const bytes=n=>n>=1024**3?(n/1024**3).toFixed(2)+' GB':n>=1024**2?(n/1024**2).toFixed(1)+' MB':Math.round(n/1024)+' KB';
+const bytes=n=>n>=1024**3?(n/1024**3).toFixed(2)+' GiB':n>=1024**2?(n/1024**2).toFixed(1)+' MiB':Math.round(n/1024)+' KiB';
 const value=(x,d=1)=>typeof x==='number'&&Number.isFinite(x)?x.toFixed(d):'—';
 const localDate=s=>s?new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Singapore',dateStyle:'short',timeStyle:'medium'}).format(new Date(s)):'—';
+// 传输层提供资源地址，视图层只读取协议数据。
+const assetUrl=(asset,annotated=false)=>window.E2E_OFFLINE?'routes/'+state.route+'/'+(!annotated&&asset.raw_path?asset.raw_path:asset.path):base()+'/assets/'+asset.id+(annotated?'?view=bev-v1':'');
+const scene=window.SceneViews.create({state,$,assetUrl,value});
+const {drawAll,drawMap,renderCameras}=scene;
+
 function setLive(on){state.live=on;$('liveBtn').classList.toggle('active',on);if(on){state.playing=false;$('playBtn').textContent='▶';} }
 function actionOf(frame){return frame.action_index??frame.seq+1;}
+function routePresentation(route){
+ // 侧栏只呈现路线身份和终态；GPU/worker等来源信息保留在检查器和悬停说明中。
+ const official=route.result?.official_result?.status||'',name=route.route_name||route.route_id||'未命名路线';
+ const label=name.replace(/^RouteScenario_/,'路线 ')+(route.repetition>0?' · R'+route.repetition:'');
+ let status='等待',kind='pending';
+ if(route.invalidated){status='已作废';kind='invalid';}
+ else if(route.interrupted){status='已中断';kind='interrupted';}
+ else if(['running','starting'].includes(route.status)){status=route.status==='starting'?'初始化':'运行中';kind='running';}
+ else if(official==='Perfect'){status='Perfect';kind='perfect';}
+ else if(official==='Completed'){status='Completed';kind='completed';}
+ else if(official.startsWith('Failed')){status='Failed';kind='failed';}
+ else if(route.status==='ended'){status='已结束';kind='completed';}
+ const town=String(route.town||'').split('/').pop(),scenarios=Array.isArray(route.scenario)?route.scenario.join(', '):String(route.scenario||'');
+ return {label,status,kind,town,steps:route.n??route.frames_written??0,title:[name,scenarios,official||route.status,route.worker_id].filter(Boolean).join(' · ')};
+}
+function taskOptionLabel(run){
+ const date=new Date(run.created_at||''),kind=run.kind==='test'?'测试':run.kind==='evaluation'?'测评':'历史';
+ let stamp='时间未登记';
+ if(Number.isFinite(date.getTime())){
+  const parts=new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Singapore',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(date);
+  const part=type=>parts.find(p=>p.type===type)?.value||'';
+  stamp=part('month')+'/'+part('day')+' '+part('hour')+':'+part('minute');
+ }
+ return [run.model||'未登记模型',kind,stamp,run.expected_routes==null?'数量未登记':run.expected_routes+'条',run.dataset||'数据未登记'].join(' · ');
+}
 function renderPolicy(policy){state.policy=policy;$('retentionText').textContent=window.E2E_OFFLINE?'本机离线回放；不执行服务器缓存清理。':`保留最近 ${policy.keep_latest_tasks} 次任务 · 其余${policy.ttl_hours===null?'不过期':policy.ttl_hours+'h后清理'} · 手动保留除外`;$('policyBtn').textContent='缓存设置 · 按测评任务保留';}
 async function loadRuns(){
  const data=await api('/api/runs');state.allRuns=data.runs;const terms=($('taskSearch').value||'').toLowerCase().split(/\s+/).filter(Boolean),kind=$('taskKind').value;data.runs=data.runs.filter(r=>(!kind||r.kind===kind)&&terms.every(t=>JSON.stringify([r.run_id,r.label,r.model,r.dataset,r.expected_routes,r.kind]).toLowerCase().includes(t)));const select=$('runSelect'),previous=select.value;
- const options=data.runs.map(r=>`<option value="${esc(r.run_id)}">${esc(r.display_name||r.run_id)} · ${r.kind==='test'?'测试':r.kind==='evaluation'?'测评':'历史'}</option>`).join('');
+ const options=data.runs.map(r=>`<option value="${esc(r.run_id)}" title="${esc(r.display_name||r.run_id)}">${esc(taskOptionLabel(r))}</option>`).join('');
  if(select.innerHTML!==options)select.innerHTML=options||'<option value="">暂无记录 · 请从统一sh启动测评</option>';
  if(state.run&&data.runs.some(r=>r.run_id===state.run))select.value=state.run;
  else if(data.runs.length){const requested=new URLSearchParams(location.search).get('run');select.value=data.runs.some(r=>r.run_id===requested)?requested:data.runs[0].run_id;await chooseRun(select.value);}
  renderPolicy(data.retention);
+ select.title=state.run||'';
  $('connection').innerHTML=window.E2E_OFFLINE?'离线任务回放':'<i></i>服务已连接';
 }
 async function chooseRun(id){
- state.generation++;state.run=id;state.route=null;state.routes=[];state.frames=[];state.frame=null;state.index=0;state.totalActions=0;state.usage=null;state.usageRun=null;state.map={roads:[],reference_route:[]};setLive(false);state.sensor=null;
+ state.generation++;state.run=id;state.runInfo=null;state.route=null;state.routes=[];state.frames=[];state.frame=null;state.index=0;state.totalActions=0;state.usage=null;state.usageRun=null;state.map={roads:[],reference_route:[]};setLive(false);state.sensor=null;
  resetObservation();
+ renderRoutes();
+ for(const field of ['benchmarkDone','benchmarkDs','benchmarkRc','benchmarkIs'])$(field).textContent='—';
+ $('benchmarkProgress').value=0;$('benchmarkScope').textContent='正在加载测评';$('benchmarkReceipt').textContent='正在加载官方评分';
+ $('runStatus').textContent='加载中';$('runStatus').dataset.state='starting';
  lastVlRefresh=0;$('vlEvents').textContent='当前任务语言事件待加载';
  if(!window.E2E_OFFLINE)history.replaceState(null,'','?run='+encodeURIComponent(id));notice('');await loadRoutes();
 }
@@ -32,8 +67,12 @@ async function chooseRun(id){
 function resetObservation(){
  // 切换任务立即清空上一场画面和数值；新任务尚无帧时不能沿用旧观测。
  state.playing=false;$('playBtn').textContent='▶';
+ const pending=state.routes.find(route=>route.route_id===state.route);
+ $('routeTitle').textContent=pending?routePresentation(pending).label:'正在加载测评';
+ $('routeSubtitle').textContent='正在加载观测与路线信息';
+ $('taskIdentity').textContent=state.run||'—';$('routeWorker').textContent=pending?.worker_id||'—';
  for(const id of ['heroImage','bevImage']){$(id).hidden=true;$(id).removeAttribute('src');}
- $('cameraEmpty').hidden=false;$('bevEmpty').hidden=false;$('cameraStrip').innerHTML='';
+ $('cameraEmpty').hidden=false;$('bevEmpty').hidden=false;$('sensorSlider').disabled=true;$('sensorSlider').max=1;$('sensorSlider').value=1;$('sensorPosition').textContent='—';
  $('cameraStrip').dataset.signature='';
  for(const id of ['speed','latency','simtime','frameNo','actionOrdinal','actionThrottle','actionBrake','actionSteer','actionFlags','modelAction','sensorFrame','bevFrame','benchmarkCurrent'])$(id).textContent='—';
  $('recordCount').textContent='0';$('dropCount').textContent='0 drop';
@@ -58,8 +97,9 @@ async function loadRoutes(){
  if(Date.now()-(state.lastUsageRefresh||0)>2000||state.usageRun!==run){state.lastUsageRefresh=Date.now();const usage=await api('/api/runs/'+encodeURIComponent(run)+'/resources'+(!state.live&&state.frame?.recorded_at?'?at='+encodeURIComponent(state.frame.recorded_at):''));if(run===state.run&&generation===state.generation){state.usage=usage;state.usageRun=run;window.UsagePanel?.render(usage,state.live?null:state.frame?.recorded_at,run,state.routes.find(r=>r.route_id===state.route)?.worker_id);}}
  // 资源查询也可能跨越任务切换；A→B→A时仍须拒绝旧generation的响应。
  if(run!==state.run||generation!==state.generation)return;
- $('pinBtn').textContent=data.run?.pinned?'★ 已保留本次任务':'☆ 保留本次任务';
- $('runStatus').textContent=({finished:'测评命令结束',interrupted:'诊断中断',running:'测评运行中',starting:'初始化',error:'测评命令异常'})[data.run?.observed_state]||data.run?.observed_state||'记录状态未知';renderRoutes();
+ $('pinBtn').textContent=data.run?.pinned?'已保留本次任务':'保留本次任务';
+ $('runStatus').textContent=({finished:'已结束',interrupted:'已中断',running:'运行中',starting:'初始化',error:'异常'})[data.run?.observed_state]||data.run?.observed_state||'记录状态未知';
+ $('runStatus').dataset.state=data.run?.observed_state||'';$('taskIdentity').textContent=run;renderRoutes();
  if(!state.route&&data.routes.length){const active=data.routes.find(r=>r.status==='running')||data.routes[data.routes.length-1];await chooseRoute(active.route_id);}
  else if(state.route){const route=data.routes.find(r=>r.route_id===state.route);if(route){updateRouteInfo(route);if(state.live&&(!data.run?.process_alive||!['starting','running'].includes(route.status))){const next=data.routes.find(r=>r.status==='running');if(next&&next.route_id!==state.route&&data.run?.process_alive)await chooseRoute(next.route_id);else{setLive(false);if(state.frames.length){await display(0);startPlayback();}}}}}
  if(!data.routes.length){$('routeTitle').textContent=data.run?.label||'等待路线启动';$('routeSubtitle').textContent='当前任务尚无路线观测；进程状态与官方结果以本任务记录为准。';}
@@ -77,7 +117,10 @@ async function refreshPendingMap(){
 }
 function renderRoutes(){
  const filter=$('routeFilter').value.toLowerCase();$('routeCount').textContent=state.routes.length;
- $('routeList').innerHTML=state.routes.filter(r=>JSON.stringify([r.route_name,r.scenario,r.town,r.worker_id]).toLowerCase().includes(filter)).map(r=>`<button class="routeItem ${r.route_id===state.route?'selected':''}" data-route="${esc(r.route_id)}"><strong><i class="dot ${esc(r.invalidated?'error':r.status)}"></i>${esc(r.route_name||r.route_id)}</strong><small>${esc(String(r.town||'Town未知').split('/').pop())} · rep ${r.repetition??0} · ${r.n??r.frames_written??0} 帧</small><small>${esc(r.invalidated?'无效尝试 · 不计入验收':r.interrupted?'中断 · 非完整路线':r.result?.official_result?.status||r.status)}${r.dropped_frames?' · '+r.dropped_frames+' drop':''}</small><small>${esc(r.worker_id||'历史记录')}</small></button>`).join('');
+ $('routeList').innerHTML=state.routes.filter(r=>JSON.stringify([r.route_name,r.scenario,r.town,r.worker_id]).toLowerCase().includes(filter)).map(r=>{
+  const view=routePresentation(r);
+  return `<button class="routeItem ${r.route_id===state.route?'selected':''}" data-route="${esc(r.route_id)}" title="${esc(view.title)}" aria-current="${r.route_id===state.route?'true':'false'}"><span class="routeTop"><i class="dot ${view.kind}" aria-hidden="true"></i><span class="routeName">${esc(view.label)}</span><span class="routeSteps">${Number(view.steps).toLocaleString('en-US')}步</span></span><span class="routeBottom"><span class="routeState">${esc(view.status)}${r.dropped_frames?' · 有缺帧':''}</span><span>${esc(view.town)}</span></span></button>`;
+ }).join('');
  $('routeList').querySelectorAll('[data-route]').forEach(b=>b.onclick=()=>chooseRoute(b.dataset.route).catch(e=>notice(e.message)));
 }
 async function chooseRoute(id){
@@ -86,7 +129,9 @@ async function chooseRoute(id){
  state.map=map;updateRouteInfo(detail);const live=Boolean(state.runInfo?.process_alive&&['running','starting'].includes(detail.status));setLive(live);await loadFrames(generation);if(generation!==state.generation)return;if(!live&&state.frames.length){await display(0,generation);startPlayback();}drawAll();
 }
 function updateRouteInfo(route){
- $('routeTitle').textContent=route.route_name||route.route_id;$('routeSubtitle').textContent=`${state.runInfo?.model||'Model'} / ${(route.scenario||[]).join(', ')||'Scenario未知'} / ${state.runInfo?.profile?.simulator||'CARLA'} ${route.client_version||state.runInfo?.profile?.carla_version||''}`;
+ $('routeTitle').textContent=routePresentation(route).label;$('routeTitle').title=route.route_name||route.route_id;
+ $('routeSubtitle').textContent=`${state.runInfo?.model||'Model'} · ${state.runInfo?.dataset||'数据未登记'} · ${(route.scenario||[]).join(', ')||'场景未登记'} · ${state.runInfo?.profile?.simulator||'CARLA'} ${route.client_version||state.runInfo?.profile?.carla_version||''}`;
+ $('routeSubtitle').title=$('routeSubtitle').textContent;$('routeWorker').textContent=route.worker_id||'历史记录';
  $('townLabel').textContent=String(route.town||state.map.town||'地图未知').split('/').pop();$('recordCount').textContent=route.n??route.frames_written??0;$('dropCount').textContent=`${route.dropped_frames||0} drop${route.image_budget_exceeded?' · 图像预算已达上限':''}`;
  state.totalActions=Math.max(state.totalActions,route.total_actions||route.frames_seen||route.n||0);
  $('officialResult').textContent=route.result?JSON.stringify(route.result,null,2):'尚无官方终止结果；运行中不推测驾驶成功。';
@@ -112,7 +157,7 @@ async function display(index,generation=state.generation,requestedAction=null){
  state.frame=data.frame;if(!state.frame)return;state.requestedAction=requestedAction??actionOf(state.frame);$('timeline').value=state.requestedAction;await renderCameras(generation);if(generation!==state.generation||state.frames[state.index]?.seq!==seq)return;renderFrame();drawAll();
 }
 function showAction(number){number=Math.max(1,Math.min(state.totalActions,number));let i=state.frames.findLastIndex(f=>actionOf(f)<=number);return display(Math.max(0,i),state.generation,number);}
-function startPlayback(){setLive(false);state.playing=state.frames.length>1;state.lastPlayback=0;$('playBtn').textContent=state.playing?'Ⅱ':'▶';$('playbackMode').textContent=state.playing?'历史回放中':'单次动作';}
+function startPlayback(){setLive(false);state.playing=state.frames.length>1;state.lastPlayback=0;$('playBtn').textContent=state.playing?'Ⅱ':'▶';$('playbackMode').textContent=state.playing?'回放中':'单次动作';}
 function renderFrame(){const f=state.frame,c=f.control||{};const completion=(f.criteria||[]).find(c=>c.name==='RouteCompletionTest');$('benchmarkCurrent').textContent=completion?value(completion.actual_value,1)+'%':'—';$('benchmarkSignal').textContent=!f.ego_traffic_light?'CARLA GT 灯态未采集':f.ego_traffic_light.at_light?'受控信号灯（GT）：'+f.ego_traffic_light.state:'未进入信号灯控制区 · 周边灯态见地图（GT）';window.UsagePanel?.render(state.usage,state.live?null:f.recorded_at,state.run,state.routes.find(r=>r.route_id===state.route)?.worker_id);const command=f.navigation?.next_command??f.navigation?.command;const commandName=({1:'← 左转',2:'右转 →',3:'↑ 直行',4:'沿车道',5:'向左变道',6:'向右变道'})[command]||command||'未采集';$('navigationLabel').textContent='导航：'+commandName;$('navigationLabel').title=JSON.stringify(f.navigation||{});$('speed').textContent=value((f.speed_mps??0)*3.6,1);$('latency').textContent=value(f.inference_ms,0);$('simtime').textContent=value(f.sim_time-(state.frames[0]?.sim_time??0),2);$('frameNo').textContent=f.carla_frame??'—';$('alignment').textContent=f.sensor_alignment===true?'传感器同帧':f.sensor_alignment===false?'传感器帧号有差异':'未提供同步信息';
  for(const k of ['throttle','brake','steer']){$(k+'Val').textContent=(k==='steer'&&c[k]>=0?'+':'')+value(c[k],3);if(k!=='steer')$(k+'Bar').value=c[k]||0;}$('steerDot').style.left=((c.steer||0)+1)*50+'%';
  const ordinal=actionOf(f);$('seqLabel').textContent=`第 ${ordinal} / ${state.totalActions} 次动作`;$('actionOrdinal').textContent=`${ordinal} / ${state.totalActions}`;$('timeLabel').textContent=`${value(f.sim_time-state.frames[0].sim_time,2)} / ${value(state.frames.at(-1).sim_time-state.frames[0].sim_time,2)} s`;
@@ -120,65 +165,13 @@ function renderFrame(){const f=state.frame,c=f.control||{};const completion=(f.c
  $('actionFlags').textContent=`${c.gear??'—'} / ${c.reverse===undefined?'—':c.reverse?'倒车':'前进'} / ${c.hand_brake===undefined?'—':c.hand_brake?'手刹开':'手刹关'}`;
  const discrete=f.prediction?.discrete_action;$('modelAction').textContent=discrete?`argmax ${discrete.class_id} / ${discrete.classes} 类`:'未采集原始动作头';$('modelAction').title=discrete?.source||'上方油门/刹车/转向为实际agent控制输出';
  const gap=ordinal!==state.requestedAction;$('actionGap').hidden=!gap;$('actionGap').textContent=gap?`第${state.requestedAction}次动作记录缺失；当前明确显示第${ordinal}次已记录动作。`:'';
- $('playbackMode').textContent=state.live?'实时动作跟随':state.playing?'历史回放中':state.index>=state.frames.length-1?'回放结束 · 拖动或点击播放重看':'已暂停 / 可拖动动作条';
+ $('playbackMode').textContent=state.live?'实时':state.playing?'回放中':state.index>=state.frames.length-1?'已结束':'已暂停';
  $('provenance').textContent=`${state.runInfo?.profile?.benchmark||'Benchmark'} · ${state.runInfo?.model||'Model'} · frame ${f.carla_frame} · ${f.applied_phase||'已记录'} · gap ${f.dropped_before||0}`;
- const vl=f.vl||{},lang=f.prediction?.language;$('vlInput').textContent=vl.instruction||vl.question||'当前帧未发布语言任务。';$('vlAnswer').textContent=vl.answer||(lang?JSON.stringify(lang):'当前帧未采集语言输出。');$('vlNodes').textContent=vl.reasoning_nodes||vl.action?JSON.stringify(vl.reasoning_nodes||vl.action,null,2):'—';$('vlState').textContent=Object.keys(vl).length||lang?'已采集公开任务字段':'当前模型未发布';
+ const vl=f.vl||{},lang=f.prediction?.language;
+ const question=vl.instruction||vl.question||(typeof lang==='object'&&lang?.question)||'当前帧未发布语言任务。';
+ const answer=vl.answer||(typeof lang==='string'?lang:lang?.answer)||(lang?JSON.stringify(lang):'当前帧未采集语言输出。');
+ $('vlInput').textContent=question;$('vlAnswer').textContent=answer;$('vlNodes').textContent=vl.reasoning_nodes||vl.action?JSON.stringify(vl.reasoning_nodes||vl.action,null,2):'—';$('vlState').textContent=Object.keys(vl).length||lang?'已采集公开任务字段':'本次动作未发布';
 }
-const isBev=x=>/(^bev$|bird.?eye|top.?down)/i.test(x.sensor_id);
-function assetUrl(asset){if(window.E2E_OFFLINE)return 'routes/'+state.route+'/'+asset.path;return base()+'/assets/'+asset.id;}
-async function renderCameras(generation){const all=state.frame?.display_images||[],images=all.filter(x=>!isBev(x)),bev=all.find(isBev),displayedSeq=state.frame?.seq;
- if(bev){const view=new Image();view.src=assetUrl(bev)+(window.E2E_OFFLINE?'':'?view=bev-v1');try{await view.decode();}catch{}if(generation===state.generation&&displayedSeq===state.frame?.seq&&view.naturalWidth){$('bevImage').src=view.src;$('bevImage').hidden=false;$('bevEmpty').hidden=true;$('bevFrame').textContent=`${bev.sensor_id} · sensor frame ${bev.sensor_frame} · ${bev.width}×${bev.height} 源图 · 本车红框 GT`;$('bevMeta').textContent=bev.seq===state.frame.seq?'本动作观测':`观测来自动作 ${bev.seq+1}`;}}
- else{$('bevImage').hidden=true;$('bevEmpty').hidden=false;$('bevFrame').textContent='无已记录BEV相机';}
- if(!images.length){$('heroImage').hidden=true;$('cameraEmpty').hidden=false;$('cameraMeta').textContent='当前动作之前没有已记录相机帧';return;}
- if(!images.some(x=>x.sensor_id===state.sensor))state.sensor=images.find(x=>/front|rgb$/i.test(x.sensor_id))?.sensor_id||images[0].sensor_id;
- const asset=images.find(x=>x.sensor_id===state.sensor);
- const signature=images.map(x=>x.id+':'+x.sensor_id).join('|')+'|'+state.sensor+'|'+state.generation;
- if($('cameraStrip').dataset.signature!==signature){$('cameraStrip').dataset.signature=signature;$('cameraStrip').innerHTML=images.map(x=>`<button class="cameraTile ${x.sensor_id===state.sensor?'selected':''}" data-sensor="${esc(x.sensor_id)}"><img src="${assetUrl(x)}" alt="${esc(x.sensor_id)}"><span>${esc(x.sensor_id)}</span></button>`).join('');$('cameraStrip').querySelectorAll('[data-sensor]').forEach(b=>b.onclick=()=>{state.sensor=b.dataset.sensor;renderCameras(state.generation);});}
- const url=window.E2E_OFFLINE?'routes/'+state.route+'/'+asset.path:assetUrl(asset);const image=new Image();image.src=url;try{await image.decode();}catch{return;}if(generation!==state.generation||asset.sensor_id!==state.sensor||displayedSeq!==state.frame?.seq)return;
- $('heroImage').src=url;$('heroImage').hidden=false;$('cameraEmpty').hidden=true;$('sensorName').textContent=asset.sensor_id;$('sensorFrame').textContent=`sensor frame ${asset.sensor_frame}`;
- const held=asset.seq!==state.frame.seq;$('cameraMeta').textContent=held?`复用已采集观测 seq ${asset.seq} · 当前 seq ${state.frame.seq}`:`观测与记录对应 · ${asset.width} × ${asset.height}`;
-}
-function context(id){const canvas=$(id),rect=canvas.getBoundingClientRect(),ratio=devicePixelRatio||1;if(!rect.width||!rect.height)return null;const w=Math.floor(rect.width),h=Math.floor(rect.height);if(canvas.width!==w*ratio||canvas.height!==h*ratio){canvas.width=w*ratio;canvas.height=h*ratio;}const c=canvas.getContext('2d');c.setTransform(ratio,0,0,ratio,0,0);c.clearRect(0,0,w,h);return {c,w,h};}
-function path(c,points,xy,color,width,dashed=false){if(points.length<2)return;c.beginPath();c.setLineDash(dashed?[5,6]:[]);points.forEach((p,i)=>{const [x,y]=xy(p);i?c.lineTo(x,y):c.moveTo(x,y);});c.strokeStyle=color;c.lineWidth=width;c.lineCap='round';c.lineJoin='round';c.stroke();c.setLineDash([]);}
-function drawMap(){const view=context('mapCanvas');if(!view)return;const {c,w,h}=view;c.fillStyle='#fcfdfe';c.fillRect(0,0,w,h);const ref=(state.map.reference_route||[]).map(x=>x.xyz),trajectory=state.frames.slice(0,state.index+1).filter(f=>f.pose).map(f=>f.pose.xyz),ego=state.frame?.pose;let center=[0,0],span=80/state.zoom;
- if(state.follow&&ego)center=ego.xyz;
- else{const pts=ref.length?ref:trajectory;if(pts.length){const xs=pts.map(p=>p[0]),ys=pts.map(p=>p[1]);center=[(Math.min(...xs)+Math.max(...xs))/2,(Math.min(...ys)+Math.max(...ys))/2];span=Math.max(40,Math.max(...xs)-Math.min(...xs),Math.max(...ys)-Math.min(...ys))*1.35/state.zoom;}}
- center=[center[0]+state.pan[0],center[1]+state.pan[1]];const scale=Math.min(w,h)/span,xy=p=>[w/2+(p[0]-center[0])*scale,h/2+(p[1]-center[1])*scale];
- c.strokeStyle='#edf2f6';c.lineWidth=1;for(let i=-200;i<=200;i+=10){const [x]=xy([Math.floor(center[0]/10)*10+i,center[1]]),[,y]=xy([center[0],Math.floor(center[1]/10)*10+i]);c.beginPath();c.moveTo(x,0);c.lineTo(x,h);c.moveTo(0,y);c.lineTo(w,y);c.stroke();}
- for(const road of state.map.roads||[])path(c,road.points,xy,'#e3eaf0',Math.max(2,road.width*scale));
- path(c,ref,xy,'#91a9c3',3,true);path(c,trajectory,xy,'#008f85',3);
- for(const actor of state.frame?.actors||[]){
-  const [x,y]=xy(actor.xyz);c.save();c.translate(x,y);
-  if(actor.type?.startsWith('walker')){c.fillStyle='#d47b2a';c.beginPath();c.arc(0,0,4.5,0,7);c.fill();c.strokeStyle='white';c.lineWidth=1.5;c.stroke();}
-  else if(actor.extent){c.rotate((actor.yaw||0)*Math.PI/180);c.fillStyle='#91a5b7';c.fillRect(-actor.extent[0]*scale,-actor.extent[1]*scale,2*actor.extent[0]*scale,2*actor.extent[1]*scale);}
-  else{c.fillStyle='#91a5b7';c.fillRect(-3,-3,6,6);}
-  c.restore();
- }
- for(const light of state.frame?.traffic_lights||[]){
-  const [x,y]=xy(light.xyz),name=String(light.state).split('.').at(-1),color=({Red:'#e52d44',Yellow:'#efbd23',Green:'#00a976'})[name]||'#7c8e9d';
-  c.fillStyle='#223b4a';c.fillRect(x-6,y-9,12,18);c.fillStyle=color;c.beginPath();c.arc(x,y,4.5,0,7);c.fill();
-  c.fillStyle='#243f53';c.font='bold 11px sans-serif';c.textAlign='left';c.fillText(({Red:'R',Yellow:'Y',Green:'G'})[name]||'?',x+9,y+4);
- }
- if(ego){
-  // 小红框是本车当前位置标记；以真实pose跟随，框内三角保留朝向信息。
-  const [x,y]=xy(ego.xyz);c.save();c.translate(x,y);c.rotate(ego.yaw*Math.PI/180);
-  c.shadowColor='#cf183640';c.shadowBlur=8;c.fillStyle='#ffffffea';c.fillRect(-13,-8,26,16);
-  c.strokeStyle='white';c.lineWidth=5;c.strokeRect(-13,-8,26,16);
-  c.strokeStyle='#e32139';c.lineWidth=2.5;c.strokeRect(-13,-8,26,16);c.shadowBlur=0;
-  c.beginPath();c.moveTo(8,0);c.lineTo(-6,-4);c.lineTo(-3,0);c.lineTo(-6,4);c.closePath();c.fillStyle='#e32139';c.fill();c.restore();
- }
- if(ref.length){for(const [p,label,color] of [[ref[0],'S','#7b94ac'],[ref.at(-1),'G','#008f85']]){const [x,y]=xy(p);c.fillStyle=color;c.beginPath();c.arc(x,y,7,0,7);c.fill();c.fillStyle='white';c.font='9px sans-serif';c.textAlign='center';c.fillText(label,x,y+3);}}
- if(!ref.length&&!ego){c.fillStyle='#9aabb7';c.textAlign='center';c.font='12px sans-serif';c.fillText('等待真实地图与位姿',w/2,h/2);}
- $('mapScale').textContent=`${value(50/scale,0)} m`;
-}
-function drawPred(){const view=context('predictionCanvas');if(!view)return;const {c,w,h}=view,pred=state.frame?.prediction,paths=pred?.paths||[];c.fillStyle='#fff';c.fillRect(0,0,w,h);$('predictionSource').textContent=pred?.source||'未采集';$('predictionNote').textContent=pred?.selection||'原始模型局部坐标，axis0/axis1为米；未核验world转换，不与参考路线混画。';
- if(!paths.length){c.fillStyle='#9caebb';c.textAlign='center';c.font='14px sans-serif';c.fillText('当前模型没有发布可用轨迹',w/2,h/2);return;}
- const pts=paths.flatMap(x=>x.points).concat([[0,0]]),xs=pts.map(p=>p[0]),ys=pts.map(p=>p[1]);const xmin=Math.min(...xs)-2,xmax=Math.max(...xs)+2,ymin=Math.min(...ys)-2,ymax=Math.max(...ys)+2,scale=Math.min((w-60)/(xmax-xmin),(h-35)/(ymax-ymin));const xy=p=>[w/2+(p[0]-(xmin+xmax)/2)*scale,h/2-(p[1]-(ymin+ymax)/2)*scale];
- c.strokeStyle='#e8eef3';c.beginPath();const [zx,zy]=xy([0,0]);c.moveTo(25,zy);c.lineTo(w-15,zy);c.moveTo(zx,10);c.lineTo(zx,h-15);c.stroke();
- paths.forEach((p,i)=>path(c,p.points,xy,['#e78749','#168b91','#6089c7','#a784b8','#b3a55e','#d27c94'][i%6],2));c.beginPath();c.arc(zx,zy,3,0,7);c.fillStyle='#243f53';c.fill();c.font='12px sans-serif';c.fillStyle='#8ba0af';c.textAlign='left';c.fillText('axis1 ↑',8,15);c.fillText('axis0 →',w-60,h-6);
-}
-function drawControls(){const view=context('controlChart');if(!view)return;const {c,w,h}=view;const rows=state.frames.slice(Math.max(0,state.index-200),state.index+1);c.strokeStyle='#edf1f5';for(const y of [15,h/2,h-15]){c.beginPath();c.moveTo(17,y);c.lineTo(w-17,y);c.stroke();}if(rows.length<2)return;for(const [key,color] of [['throttle','#008f85'],['brake','#d45e6c'],['steer','#e78749']]){const pts=rows.map((f,i)=>[i,key==='steer'?((f.control?.[key]||0)+1)/2:(f.control?.[key]||0)]);path(c,pts,p=>[17+p[0]*(w-34)/(rows.length-1),h-15-p[1]*(h-30)],color,1.7);}}
-function drawAll(){drawMap();drawPred();drawControls();}
 function renderEvents(route){const events=[];if(route.started_at)events.push({title:'路线观测开始',detail:route.started_at,seq:0});if(route.writer_error)events.push({title:'采集错误',detail:route.writer_error});if(route.dropped_frames)events.push({title:'采集队列有丢帧',detail:`${route.dropped_frames} 个step没有落盘，seq保留间隙`});const criteria=state.frames.at(-1)?.criteria||[];for(const criterion of criteria){for(const event of criterion.events||[])events.push({title:criterion.name+' · '+criterion.status,detail:event.message});}const result=route.result?.official_result;if(result){events.push({title:'官方路线状态',detail:result.status||'已写入统计'});for(const [type,items] of Object.entries(result.infractions||{}))for(const item of items)events.push({title:type,detail:String(item)});}
  const brakes=state.frames.filter((f,i)=>i&&f.control?.brake>.5&&(state.frames[i-1].control?.brake||0)<=.5).slice(-5);for(const f of brakes)events.push({title:'控制事件 · 制动 > 0.5',detail:`frame ${f.carla_frame} · 仅控制信号，不是碰撞判定`,seq:f.seq});
  $('eventCount').textContent=events.length;$('eventList').innerHTML=events.map(e=>`<div class="event">${Number.isInteger(e.seq)?`<button data-seq="${e.seq}">定位</button>`:''}<strong>${esc(e.title)}</strong><small>${esc(e.detail)}</small></div>`).join('')||'<p class="muted">当前没有终止或控制事件</p>';$('eventList').querySelectorAll('[data-seq]').forEach(b=>b.onclick=()=>{setLive(false);const i=state.frames.findIndex(f=>f.seq>=Number(b.dataset.seq));display(Math.max(0,i));});
@@ -187,13 +180,35 @@ async function poll(){if(pollBusy)return;pollBusy=true;try{if(!state.run)await l
 $('runSelect').onchange=e=>chooseRun(e.target.value).catch(e=>notice(e.message));$('routeFilter').oninput=renderRoutes;$('refreshBtn').onclick=()=>loadRuns().then(loadRoutes).catch(e=>notice(e.message));
 $('liveBtn').onclick=()=>{if(!state.runInfo?.process_alive){notice('该任务已结束；正在从首个动作播放历史回放。');display(0).then(startPlayback);return;}setLive(true);if(state.frames.length)display(state.frames.length-1);};$('timeline').oninput=e=>{setLive(false);state.playing=false;$('playBtn').textContent='▶';showAction(Number(e.target.value));};
 function step(delta){setLive(false);state.playing=false;$('playBtn').textContent='▶';showAction(state.requestedAction+delta);}$('prevBtn').onclick=()=>step(-1);$('nextBtn').onclick=()=>step(1);
-$('playBtn').onclick=async()=>{if(state.playing){state.playing=false;$('playBtn').textContent='▶';$('playbackMode').textContent='已暂停 / 可拖动动作条';return;}if(state.index>=state.frames.length-1)await display(0);startPlayback();};
-async function animate(time){if(state.playing&&state.frames.length){if(!state.lastPlayback)state.lastPlayback=time;const current=state.frames[state.index],next=state.frames[state.index+1];if(next&&time-state.lastPlayback>=(next.sim_time-current.sim_time)*1000/Number($('playSpeed').value)){state.lastPlayback=time;await display(state.index+1);}else if(!next){document.getElementById('playbackMode').textContent='回放结束 · 拖动或点击播放重看';state.playing=false;$('playBtn').textContent='▶';}}requestAnimationFrame(animate);}requestAnimationFrame(animate);
+$('playBtn').onclick=async()=>{if(state.playing){state.playing=false;$('playBtn').textContent='▶';$('playbackMode').textContent='已暂停';return;}if(state.index>=state.frames.length-1)await display(0);startPlayback();};
+function playbackFrameIndex(frames,target){
+ // 按记录的仿真时间定位，慢请求后允许跳过展示帧，不丢弃任何原始动作记录。
+ let low=0,high=frames.length-1;
+ while(low<=high){const mid=(low+high)>>1;if(frames[mid].sim_time<=target)low=mid+1;else high=mid-1;}
+ return Math.max(0,high);
+}
+async function animate(time){
+ const generation=state.generation;
+ try{
+  if(state.playing&&state.frames.length){
+   if(!state.lastPlayback){state.lastPlayback=time;state.playbackTime=state.frames[state.index].sim_time;}
+   const rate=Number($('playSpeed').value)||1;
+   state.playbackTime+=Math.max(0,time-state.lastPlayback)*rate/1000;state.lastPlayback=time;
+   const next=playbackFrameIndex(state.frames,state.playbackTime);
+   if(next!==state.index)await display(next,generation);
+   if(generation===state.generation&&next>=state.frames.length-1){state.playing=false;$('playBtn').textContent='▶';$('playbackMode').textContent='已结束';}
+  }
+ }catch(error){
+  if(generation===state.generation){state.playing=false;$('playBtn').textContent='▶';notice('回放暂时中断：'+error.message);}
+ }finally{requestAnimationFrame(animate);}
+}
+requestAnimationFrame(animate);
+$('playSpeed').onchange=()=>{state.lastPlayback=0;};
 $('followBtn').onclick=()=>{state.follow=true;state.pan=[0,0];$('followBtn').classList.add('active');drawMap();};$('fitBtn').onclick=()=>{state.follow=false;state.pan=[0,0];state.zoom=1;$('followBtn').classList.remove('active');drawMap();};$('zoomIn').onclick=()=>{state.zoom=Math.min(8,state.zoom*1.35);drawMap();};$('zoomOut').onclick=()=>{state.zoom=Math.max(.15,state.zoom/1.35);drawMap();};
 let drag=null;$('mapCanvas').onpointerdown=e=>{drag=[e.clientX,e.clientY,...state.pan];$('mapCanvas').setPointerCapture(e.pointerId);};$('mapCanvas').onpointermove=e=>{if(!drag)return;state.pan=[drag[2]-(e.clientX-drag[0])*.2/state.zoom,drag[3]-(e.clientY-drag[1])*.2/state.zoom];drawMap();};$('mapCanvas').onpointerup=()=>drag=null;
 $('pinBtn').onclick=async()=>{if(!state.runInfo)return;try{await post(`/api/runs/${state.run}/pin`,{pinned:!state.runInfo.pinned});await loadRoutes();}catch(e){notice(e.message);}};
 $('rawBtn').onclick=()=>{$('rawJson').textContent=JSON.stringify(state.frame,null,2);$('rawDialog').showModal();};$('closeRaw').onclick=()=>$('rawDialog').close();
-document.addEventListener('keydown',e=>{if(['INPUT','SELECT','TEXTAREA'].includes(document.activeElement.tagName)||document.querySelector('dialog[open]'))return;if(e.code==='Space'){e.preventDefault();$('playBtn').click();}else if(e.key==='ArrowLeft'){e.preventDefault();step(-1);}else if(e.key==='ArrowRight'){e.preventDefault();step(1);}});
+document.addEventListener('keydown',e=>{if(['INPUT','SELECT','TEXTAREA','BUTTON','SUMMARY','A'].includes(document.activeElement.tagName)||document.activeElement.isContentEditable||document.querySelector('dialog[open]'))return;if(e.code==='Space'){e.preventDefault();$('playBtn').click();}else if(e.key==='ArrowLeft'){e.preventDefault();step(-1);}else if(e.key==='ArrowRight'){e.preventDefault();step(1);}});
 // 保存、导出及离线回放属于同一界面模块；文件生成状态与本机保存状态分开显示。
 let saveResource=null;
 function videoOptionsBusy(busy){$('videoOptions').disabled=busy||Boolean(window.E2E_OFFLINE);}
@@ -243,6 +258,22 @@ for(const id of ['videoOthers','videoMap','videoPrediction','videoControls'])$(i
 $('policyBtn').onclick=async()=>{try{const policy=await api('/api/policy');$('keepTasks').value=policy.keep_latest_tasks;$('ttlHours').value=policy.ttl_hours??12;$('neverExpire').checked=policy.ttl_hours===null;$('policyReceipt').textContent='';$('policyDialog').showModal();}catch(e){notice(e.message);}};
 $('closePolicy').onclick=()=>$('policyDialog').close();$('neverExpire').onchange=()=>{$('ttlHours').disabled=$('neverExpire').checked;};
 $('savePolicy').onclick=async()=>{try{const policy=await post('/api/policy',{keep_latest_tasks:Number($('keepTasks').value),ttl_hours:$('neverExpire').checked?null:Number($('ttlHours').value)});renderPolicy(policy);$('policyReceipt').textContent='已保存，立即生效';}catch(e){$('policyReceipt').textContent=e.message;}};
+function setupInspectors(){
+ // 展开后再按实际尺寸重画canvas；关闭状态不创建无意义的1px资源曲线。
+ const panels=[...document.querySelectorAll('details[data-inspector]')],key='e2e-ad.inspectors.v2';
+ let saved={};try{saved=JSON.parse(localStorage.getItem(key)||'{}');}catch{}
+ for(const panel of panels){
+  panel.open=saved[panel.dataset.inspector]===true;
+  panel.addEventListener('toggle',()=>{
+   try{localStorage.setItem(key,JSON.stringify(Object.fromEntries(panels.map(p=>[p.dataset.inspector,p.open]))));}catch{}
+   if(panel.open)requestAnimationFrame(()=>{
+    drawAll();
+    if(panel.dataset.inspector==='resources')window.UsagePanel?.render(state.usage,state.live?null:state.frame?.recorded_at,state.run,state.routes.find(r=>r.route_id===state.route)?.worker_id);
+   });
+  });
+ }
+}
+setupInspectors();
 new ResizeObserver(drawAll).observe(document.querySelector('main'));
 loadRuns().catch(e=>notice(e.message));if(!window.E2E_OFFLINE)api('/api/health').then(h=>setInterval(poll,Math.max(250,Math.min(10000,h.poll_ms||1000)))) .catch(()=>setInterval(poll,1000));
 
