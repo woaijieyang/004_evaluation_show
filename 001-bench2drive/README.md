@@ -4,7 +4,9 @@
 
 ## 1. 专属使用手册
 
-通用安装、Windows／macOS SSH 转发、VS Code 打开页面、下载与离线查看，统一见[根目录用户手册](../README.md#1-用户使用手册)。本节说明本模块的实际接入与功能使用。
+通用安装、Windows／macOS SSH 转发、VS Code 打开页面、下载与离线查看，统一见[根目录用户手册](../README.md#1-用户使用手册)。本节说明本模块的实际接入与功能使用。必填参数、配置分组和权责边界统一见[接入契约](docs/接入契约.md)。
+
+**本次5880部署优先用 [launchers/template](../launchers/template/README.md)**：服务器SH已填真实安装目录，本机Windows／macOS脚本已预填连接参数；运行方式和以后换服务器的修改位置都在同一目录的短说明中。下面保留模块级手动命令和技术细节。
 
 | 操作 | 本模块的位置 |
 |---|---|
@@ -34,7 +36,7 @@ bash "$SHOW/b2d-show.sh" --config "$CFG" list
 
 这里 `--config` 必须放在子命令 `start/status/list` **之前**。`CFG` 必须是已存在的 JSON 文件；首次部署按根目录手册创建它。
 
-网页默认在服务器 `127.0.0.1:29530`；在本机按[Windows](../README.md#13-windows打开页面)、[macOS](../README.md#14-macos打开页面)或[VS Code](../README.md#15-通过-vs-code-remote-ssh-打开)步骤转发后打开。只查看旧记录不需要加载 CARLA、Agent 或模型。
+网页默认在服务器 `127.0.0.1:29530`；在本机按[Windows](../docs/manual-access.md#13-windows打开页面)、[macOS](../docs/manual-access.md#14-macos打开页面)或[VS Code](../docs/manual-access.md#15-通过-vs-code-remote-ssh-打开)步骤转发后打开。只查看旧记录不需要加载 CARLA、Agent 或模型。
 
 ### 1.2 接入一组 Bench2Drive 测评
 
@@ -70,7 +72,7 @@ bash "$SHOW/b2d-show.sh" --config "$CFG" run \
 |---|---|
 | 导航 | CARLA 道路、参考路线、实际行驶、本车与周围 actor；“跟随”“全路线”及缩放只改变显示 |
 | 相机 | Agent 实际收到的记录；视角滑条选择 sensor，不改变动作时刻 |
-| BEV | 已提供的俯视 RGB 与本车 GT 红框，不是网络内部 BEV feature；没有该相机时显示缺失 |
+| BEV | 已提供的俯视 RGB 与本车 GT 红框，不是网络内部 BEV feature；新任务独立采集，历史未采集时明确缺失 |
 | 动作时间轴 | 按已记录动作序号定位；运行中可回看，再点“跟随实时”返回最新动作 |
 | 车辆控制 | 原 Agent 返回的油门、刹车、转向、档位，以及实际车速 |
 | 官方指标 | DS/RC/IS 和已有终态数量；部分结果写明统计范围 |
@@ -167,7 +169,7 @@ ssh -N -T -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 \
 }
 ```
 
-它也属于 `capture`，只作用于匹配的已有相机；工具不额外创建 sensor。若相机参与模型输入，应先核验调整对测评的影响。仅去除模糊、保留曝光和 tone mapping；提高原始渲染分辨率会增加服务器负载。
+它也属于 `capture`，只作用于匹配的已有相机；独立模拟器相机由下面的`simulator_bev`管理。若相机参与模型输入，应先核验调整对测评的影响。仅去除模糊、保留曝光和 tone mapping；提高原始渲染分辨率会增加服务器负载。
 
 ### 2.4 缓存：数量、时长与保留
 
@@ -226,6 +228,10 @@ ssh -N -T -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 \
 之后使用 `--profile my_benchmark_sdk` 包装实际用户命令，并由用户代码发布数据。SDK 接入不自动生成地图或相机。
 
 采集与 profile 以任务配置快照保存。测评中不要修改官方终止规则或同一 task 的模型、数据、版本身份；新实验应新建 task。
+
+### 2.7 独立模拟器BEV与公开接口
+
+新任务默认复用已有模拟器俯视RGB，若没有，则由`b2d_show/simulator.py`建立专用旁路相机。它不进入模型输入，不依赖模型是否声明BEV，不修改仿真tick或同步模式；路线结束只清理本次创建的相机。配置清单、默认值和SDK权责见[接入契约](docs/接入契约.md#2-配置分组各改各的)。旧任务未采集的RGB不能回补。
 
 ## 3. 命令接入与多 GPU 任务
 
@@ -306,6 +312,7 @@ DS、RC、IS 来自官方 `score_composed/score_route/score_penalty`；实时进
 │   ├── common.py                      # 配置/写入边界/身份/锁/原子JSON/保留策略
 │   ├── integration.py                 # 可配置的官方生命周期与sensor/control观测
 │   ├── sdk.py                         # 用户主动发布预测、VL和其他benchmark帧
+│   ├── simulator.py                   # 独立模拟器俯视RGB相机与自有生命周期
 │   ├── storage.py                     # 有界异步队列与SQLite/JSONL/JPEG持久化
 │   ├── presentation.py                # 既有BEV相机GT投影、红框与展示副本缓存
 │   ├── server.py                      # 搜索、任务/路线/动作/资源API及静态服务
@@ -350,7 +357,7 @@ runs/<时间-模型-数据-数量>/
 
 动作序号为 `seq+1`；动作、CARLA frame、sensor frame 是不同编号。图像采样低于动作频率时保留旧图的实际来源，不称作新观测。
 
-网页导出操作和 Windows/macOS 解压方法见[用户手册](../README.md#18-保存到-windowsmacos)。视频默认主图＋BEV，ZIP 保留路线选择与动作回放；两者都需要从网页再下载到本机，服务器生成不等于浏览器已经保存。整任务 ZIP 要等全部 worker 结束后才能封存；某条路线的 MP4 在该路线结束后可导出。
+网页导出操作和 Windows/macOS 解压方法见[用户手册](../README.md#13-回放与保存)。视频默认主图＋BEV，ZIP 保留路线选择与动作回放；两者都需要从网页再下载到本机，服务器生成不等于浏览器已经保存。整任务 ZIP 要等全部 worker 结束后才能封存；某条路线的 MP4 在该路线结束后可导出。
 
 **命令行导出某条已结束路线：**
 

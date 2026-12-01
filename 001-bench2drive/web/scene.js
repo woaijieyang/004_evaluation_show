@@ -2,18 +2,36 @@
 // 统一视图模块：消费标准frame/map/asset数据，不导入模型、不加载权重。
 window.SceneViews={
  create({state,$,assetUrl,value}){
-const isBev=x=>/(^bev$|bird.?eye|top.?down)/i.test(x.sensor_id);
+const isBev=x=>/(^bev$|bird.?eye|top.?down)/i.test(x.sensor_id)||Number(state.sensorSpecs?.[x.sensor_id]?.pitch)<=-60;
+const escapeLabel=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+function cameraLabel(asset){
+ const spec=state.sensorSpecs?.[asset.sensor_id],yaw=Number(spec?.yaw);
+ const names=['FRONT','FRONT RIGHT','RIGHT','REAR RIGHT','REAR','REAR LEFT','LEFT','FRONT LEFT'];
+ const chinese={'FRONT':'前视','FRONT RIGHT':'右前','RIGHT':'右视','REAR RIGHT':'右后','REAR':'后视','REAR LEFT':'左后','LEFT':'左视','FRONT LEFT':'左前'};
+ const configured=String(asset.sensor_id).toUpperCase().replace(/^CAM_?/,'').replace(/BACK/g,'REAR').replace(/_/g,' ');
+ const direction=chinese[configured]?configured:Number.isFinite(yaw)?names[Math.round(((yaw%360)+360)%360/45)%8]:configured;
+ return chinese[direction]?direction+' / '+chinese[direction]+' · '+asset.sensor_id:asset.sensor_id+' · 方向未标注';
+}
 
 function cameraAssets(){
  // 固定sensor ID顺序，让视角滑条在不同动作之间保持稳定。
- return [...(state.frame?.display_images||[])].sort((a,b)=>String(a.sensor_id).localeCompare(String(b.sensor_id),'en'));
+ return [...(state.frame?.display_images||[])].filter(a=>!isBev(a)).sort((a,b)=>String(a.sensor_id).localeCompare(String(b.sensor_id),'en'));
+}
+async function decodeImage(image){
+ let timer;
+ try{await Promise.race([image.decode(),new Promise((_resolve,reject)=>{timer=setTimeout(()=>reject(new Error('图像加载超时')),8000);})]);return true;}
+ catch{return false;}
+ finally{clearTimeout(timer);}
 }
 async function renderCameras(generation){
- const images=cameraAssets(),bev=images.find(isBev),displayedSeq=state.frame?.seq;
+ const images=cameraAssets(),bev=(state.frame?.display_images||[]).find(isBev),displayedSeq=state.frame?.seq;
+ state.cameraRetry=false;
  // 现有BEV相机与本车GT红框保持原样；模型内部BEV不属于这里的必需输入。
  if(bev){
   const view=new Image();view.src=assetUrl(bev,true);
-  try{await view.decode();}catch{}
+  const loaded=await decodeImage(view);
+  if(generation!==state.generation||displayedSeq!==state.frame?.seq)return;
+  if(!loaded){state.cameraRetry=true;$('bevImage').hidden=true;$('bevEmpty').hidden=false;$('bevFrame').textContent='模拟器俯视图加载失败，正在重试';}
   if(generation===state.generation&&displayedSeq===state.frame?.seq&&view.naturalWidth){
    $('bevImage').src=view.src;$('bevImage').hidden=false;$('bevEmpty').hidden=true;
    $('bevFrame').textContent=bev.sensor_id+' · sensor frame '+bev.sensor_frame+' · '+bev.width+'×'+bev.height+' 源图 · 本车红框 GT';
@@ -21,16 +39,24 @@ async function renderCameras(generation){
    $('bevMeta').textContent=bev.seq===state.frame.seq?'本动作观测':'观测来自动作 '+(bev.seq+1);
   }
  }else{
-  $('bevImage').hidden=true;$('bevEmpty').hidden=false;$('bevFrame').textContent='本次输入未提供BEV相机';
+  $('bevImage').hidden=true;$('bevEmpty').hidden=false;
+  const status=state.bevStatus;
+  $('bevFrame').textContent=status?.error?'模拟器俯视相机不可用：'+status.error:status?.source==='dedicated_simulator_observer'?'等待模拟器俯视相机首帧':'该记录尚无模拟器俯视RGB，历史未采集的画面不能回补';
  }
  const slider=$('sensorSlider');slider.max=Math.max(1,images.length);slider.disabled=images.length<2;
+ const select=$('sensorSelect');select.innerHTML=images.map(a=>'<option value="'+escapeLabel(a.sensor_id)+'" title="'+escapeLabel(JSON.stringify(state.sensorSpecs?.[a.sensor_id]||{}))+'">'+escapeLabel(cameraLabel(a))+'</option>').join('');select.disabled=images.length<2;
  if(!images.length){$('heroImage').hidden=true;$('cameraEmpty').hidden=false;$('sensorPosition').textContent='0 / 0';$('cameraMeta').textContent='当前动作之前没有已记录相机帧';return;}
  if(!images.some(a=>a.sensor_id===state.sensor))state.sensor=images.find(a=>/front|rgb$/i.test(a.sensor_id))?.sensor_id||images[0].sensor_id;
  const index=images.findIndex(a=>a.sensor_id===state.sensor),asset=images[index];
- slider.value=index+1;slider.title=images.map((a,i)=>(i+1)+'. '+a.sensor_id).join('\n');
- $('sensorPosition').textContent=(index+1)+' / '+images.length;$('sensorName').textContent=asset.sensor_id;
+ slider.value=index+1;slider.title=images.map((a,i)=>(i+1)+'. '+cameraLabel(a)).join('\n');select.value=asset.sensor_id;
+ $('sensorPosition').textContent=(index+1)+' / '+images.length;$('sensorName').textContent=cameraLabel(asset);
+ $('sensorName').title=JSON.stringify(state.sensorSpecs?.[asset.sensor_id]||{});
  const image=new Image();image.src=assetUrl(asset);
- try{await image.decode();}catch{return;}
+ const loaded=await decodeImage(image);
+ if(!loaded){
+  if(generation===state.generation&&asset.sensor_id===state.sensor&&displayedSeq===state.frame?.seq){state.cameraRetry=true;$('heroImage').hidden=true;$('cameraEmpty').hidden=false;$('cameraMeta').textContent='相机图像加载失败，正在重试 · '+asset.sensor_id;}
+  return;
+ }
  if(generation!==state.generation||asset.sensor_id!==state.sensor||displayedSeq!==state.frame?.seq)return;
  $('heroImage').src=image.src;$('heroImage').hidden=false;$('cameraEmpty').hidden=true;
  $('sensorFrame').textContent='sensor frame '+asset.sensor_frame;
@@ -83,6 +109,10 @@ function drawAll(){drawMap();drawPred();drawControls();}
   const cameras=cameraAssets(),index=Math.max(0,Math.min(cameras.length-1,Number(event.target.value)-1));
   if(!cameras[index])return;
   state.sensor=cameras[index].sensor_id;return renderCameras(state.generation);
+ };
+ $('sensorSelect').onchange=event=>{
+  if(!cameraAssets().some(a=>a.sensor_id===event.target.value))return;
+  state.sensor=event.target.value;return renderCameras(state.generation);
  };
  return {drawAll,drawMap,renderCameras};
  }

@@ -102,7 +102,7 @@ def attach_route(manager, scenario, agent):
         loc = transform.location if hasattr(transform, 'location') else transform
         route.append({'xyz': vec(loc), 'command': str(getattr(command, 'name', command))})
     roads = []
-    # 使用已有地图的waypoint，不生成actor/sensor，不接管tick或同步设置。
+    # 道路读取不生成actor；独立可视化相机在下方单独管理，不接管tick。
     for a, b in road_map.get_topology():
         points = [vec(a.transform.location)]
         current = a
@@ -123,8 +123,25 @@ def attach_route(manager, scenario, agent):
     specs = agent.sensors()
     STATE['sensor_specs'] = {s['id']: s for s in specs}
     effective = STATE.get('bev_camera_specs', {})
+    visual_specs=[effective.get(s['id'],s) for s in specs]
+    existing=next((s for s in specs if s['type']=='sensor.camera.rgb' and (is_bev(s['id']) or float(s.get('pitch',0))<=-60)),None)
+    observer_config=RUN['config']['capture'].get('simulator_bev',{'enabled':True})
+    source={'source':'not_recorded','reason':'observer disabled'}
+    if existing:
+        source={'source':'existing_simulator_camera','sensor_id':existing['id']}
+    elif observer_config.get('enabled',True):
+        from .simulator import SimulatorBEV
+        try:
+            observer=SimulatorBEV(world,STATE['ego'],observer_config)
+            STATE['simulator_bev_observer']=observer
+            visual_specs.append(observer.spec)
+            source={'source':'dedicated_simulator_observer','sensor_id':observer.sensor_id}
+        except Exception as exc:
+            # 观测相机失败必须可见，但不能阻断原Agent或其它记录。
+            source={'source':'unavailable','error':type(exc).__name__+': '+str(exc)}
+            warn('simulator_bev: '+source['error'])
     recorder.update(status='running', town=road_map.name, sensors=specs,
-                    visualization_sensors=[effective.get(s['id'], s) for s in specs], route_points=len(route),
+                    visualization_sensors=visual_specs, simulator_bev=source, route_points=len(route),
                     client_version=RUN['profile']['carla_version'])
 
 def snapshot_control(agent, control, latency_ms):
@@ -191,6 +208,14 @@ def snapshot_control(agent, control, latency_ms):
             if len(images) >= RUN['config']['capture']['max_cameras']:
                 break
         STATE['last_image_time'] = snap.timestamp.elapsed_seconds
+    observer=STATE.get('simulator_bev_observer')
+    if observer is not None:
+        sample=observer.sample(snap.frame)
+        if sample is not None:
+            # 独立图像旁路：绝不写进STATE.packet或Agent.sensor_interface。
+            images[observer.sensor_id]=(sample['frame'],sample['rgb'])
+            payload['simulator_bev']={'sensor_id':observer.sensor_id,'sensor_frame':sample['frame'],
+                                      'sim_time':sample['sim_time'],'source':'CARLA dedicated observer'}
     recorder.submit(payload, images)
     STATE['packet'] = None
 
@@ -308,7 +333,7 @@ def wrap_scenario(original):
     @functools.wraps(original)
     def wrapped(self, args, config, *rest, **kwargs):
         STATE['route_count'] += 1
-        STATE.update(packet=None, prediction=None, tick=None, ego=None, last_image_time=-1e10, bev_camera_specs={})
+        STATE.update(packet=None, prediction=None, tick=None, ego=None, last_image_time=-1e10, bev_camera_specs={},simulator_bev_observer=None)
         metadata = {'route_index': config.index, 'route_name': config.name, 'repetition': config.repetition_index,
                     'town': config.town, 'scenario': [getattr(s, 'name', None) for s in config.scenario_configs],
                     'official_routes': str(args.routes), 'official_agent': str(args.agent), 'agent_config': str(args.agent_config)}
@@ -317,6 +342,8 @@ def wrap_scenario(original):
         try:
             return original(self, args, config, *rest, **kwargs)
         finally:
+            observer=STATE.pop('simulator_bev_observer',None)
+            if observer is not None:observe(observer.close)
             recorder.close(STATE.pop('official_result', None))
             STATE.update(recorder=None, ego=None, packet=None, prediction=None)
     return wrapped

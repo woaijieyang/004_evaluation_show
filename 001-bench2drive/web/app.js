@@ -4,8 +4,25 @@ const state={run:null,runInfo:null,route:null,routes:[],frames:[],map:{roads:[],
 let pollBusy=false,lastVlRefresh=0;
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const base=()=>`/api/runs/${encodeURIComponent(state.run)}/routes/${encodeURIComponent(state.route)}`;
-function notice(text){$('notice').hidden=!text;$('notice').textContent=text||'';}
-async function api(path,options){if(window.E2E_OFFLINE)return offlineApi(path,options);const response=await fetch(path,options);const value=await response.json();if(!response.ok)throw new Error(value.error||response.statusText);return value;}
+function notice(text,kind='info'){$('notice').hidden=!text;$('notice').textContent=text||'';$('notice').dataset.kind=kind;}
+function connectionReady(){
+ $('connection').innerHTML=window.E2E_OFFLINE?'离线任务回放':'<i></i>服务已连接';
+ if($('notice').dataset.kind==='connection')notice('');
+}
+async function api(path,options){
+ if(window.E2E_OFFLINE)return offlineApi(path,options);
+ const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),15000);
+ try{
+  const response=await fetch(path,{...options,signal:controller.signal});
+  const result=await response.json();
+  if(!response.ok)throw new Error(result.error||response.statusText);
+  return result;
+ }catch(error){
+  if(controller.signal.aborted)throw new Error('请求超时，正在重试；请保持本机转发窗口运行。');
+  if(error.name==='TypeError')throw new Error('无法连接页面服务，正在重试；请检查本机转发窗口是否仍在运行。');
+  throw error;
+ }finally{clearTimeout(timer);}
+}
 const post=(path,value)=>api(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(value)});
 const bytes=n=>n>=1024**3?(n/1024**3).toFixed(2)+' GiB':n>=1024**2?(n/1024**2).toFixed(1)+' MiB':Math.round(n/1024)+' KiB';
 const value=(x,d=1)=>typeof x==='number'&&Number.isFinite(x)?x.toFixed(d):'—';
@@ -51,7 +68,7 @@ async function loadRuns(){
  else if(data.runs.length){const requested=new URLSearchParams(location.search).get('run');select.value=data.runs.some(r=>r.run_id===requested)?requested:data.runs[0].run_id;await chooseRun(select.value);}
  renderPolicy(data.retention);
  select.title=state.run||'';
- $('connection').innerHTML=window.E2E_OFFLINE?'离线任务回放':'<i></i>服务已连接';
+ connectionReady();
 }
 async function chooseRun(id){
  state.generation++;state.run=id;state.runInfo=null;state.route=null;state.routes=[];state.frames=[];state.frame=null;state.index=0;state.totalActions=0;state.usage=null;state.usageRun=null;state.map={roads:[],reference_route:[]};setLive(false);state.sensor=null;
@@ -72,7 +89,7 @@ function resetObservation(){
  $('routeSubtitle').textContent='正在加载观测与路线信息';
  $('taskIdentity').textContent=state.run||'—';$('routeWorker').textContent=pending?.worker_id||'—';
  for(const id of ['heroImage','bevImage']){$(id).hidden=true;$(id).removeAttribute('src');}
- $('cameraEmpty').hidden=false;$('bevEmpty').hidden=false;$('sensorSlider').disabled=true;$('sensorSlider').max=1;$('sensorSlider').value=1;$('sensorPosition').textContent='—';
+ $('cameraEmpty').hidden=false;$('bevEmpty').hidden=false;$('sensorSelect').innerHTML='';$('sensorSelect').disabled=true;$('sensorSlider').disabled=true;$('sensorSlider').max=1;$('sensorSlider').value=1;$('sensorPosition').textContent='—';
  $('cameraStrip').dataset.signature='';
  for(const id of ['speed','latency','simtime','frameNo','actionOrdinal','actionThrottle','actionBrake','actionSteer','actionFlags','modelAction','sensorFrame','bevFrame','benchmarkCurrent'])$(id).textContent='—';
  $('recordCount').textContent='0';$('dropCount').textContent='0 drop';
@@ -94,7 +111,7 @@ async function loadRoutes(){
  state.runInfo=data.run;state.routes=data.routes;renderBenchmark(data);$('benchmark').textContent=data.run?.profile?.benchmark||'BENCHMARK';$('storageValue').textContent=bytes(data.run?.storage_bytes||0);
  $('saveTaskBtn').disabled=Boolean(data.run?.process_alive)||Boolean(data.run?.expected_routes&&!data.run?.task_complete)||Boolean(window.E2E_OFFLINE);$('pinBtn').disabled=Boolean(window.E2E_OFFLINE);$('policyBtn').disabled=Boolean(window.E2E_OFFLINE);
  if(Date.now()-lastVlRefresh>5000){lastVlRefresh=Date.now();const vl=await api(`/api/runs/${encodeURIComponent(run)}/vl-events`);if(run!==state.run||generation!==state.generation)return;$('vlEvents').innerHTML=vl.events.length?vl.events.map(e=>`<div class="event"><strong>Source frame ${esc(e.data.source_frame)} · ${esc(e.data.request_id)} · ${value(e.data.latency_ms,0)} ms</strong><p>${esc(e.data.question)}</p><p>${esc(e.data.answer)}</p><small>${esc(e.data.frame_alignment)}</small></div>`).join(''):'当前没有独立语言事件。';}
- if(Date.now()-(state.lastUsageRefresh||0)>2000||state.usageRun!==run){state.lastUsageRefresh=Date.now();const usage=await api('/api/runs/'+encodeURIComponent(run)+'/resources'+(!state.live&&state.frame?.recorded_at?'?at='+encodeURIComponent(state.frame.recorded_at):''));if(run===state.run&&generation===state.generation){state.usage=usage;state.usageRun=run;window.UsagePanel?.render(usage,state.live?null:state.frame?.recorded_at,run,state.routes.find(r=>r.route_id===state.route)?.worker_id);}}
+ if(Date.now()-(state.lastUsageRefresh||0)>2000||state.usageRun!==run){state.lastUsageRefresh=Date.now();const usage=await api('/api/runs/'+encodeURIComponent(run)+'/resources?limit='+($('resourcesDisclosure').open?180:1)+(!state.live&&state.frame?.recorded_at?'&at='+encodeURIComponent(state.frame.recorded_at):''));if(run===state.run&&generation===state.generation){state.usage=usage;state.usageRun=run;window.UsagePanel?.render(usage,state.live?null:state.frame?.recorded_at,run,state.routes.find(r=>r.route_id===state.route)?.worker_id);}}
  // 资源查询也可能跨越任务切换；A→B→A时仍须拒绝旧generation的响应。
  if(run!==state.run||generation!==state.generation)return;
  $('pinBtn').textContent=data.run?.pinned?'已保留本次任务':'保留本次任务';
@@ -124,11 +141,14 @@ function renderRoutes(){
  $('routeList').querySelectorAll('[data-route]').forEach(b=>b.onclick=()=>chooseRoute(b.dataset.route).catch(e=>notice(e.message)));
 }
 async function chooseRoute(id){
+ state.routeReady=false;
  const generation=++state.generation;state.route=id;state.frames=[];state.index=0;state.frame=null;state.sensor=null;state.totalActions=0;state.pan=[0,0];state.zoom=1;state.lastMapRefresh=0;state.map={roads:[],reference_route:[]};setLive(false);state.playing=false;renderRoutes();resetObservation();
  const [map,detail]=await Promise.all([api(base()+'/map'),api(base())]);if(generation!==state.generation)return;
- state.map=map;updateRouteInfo(detail);const live=Boolean(state.runInfo?.process_alive&&['running','starting'].includes(detail.status));setLive(live);await loadFrames(generation);if(generation!==state.generation)return;if(!live&&state.frames.length){await display(0,generation);startPlayback();}drawAll();
+ state.map=map;updateRouteInfo(detail);const live=Boolean(state.runInfo?.process_alive&&['running','starting'].includes(detail.status));setLive(live);await loadFrames(generation);if(generation!==state.generation)return;if(!live&&state.frames.length){await display(0,generation);startPlayback();}drawAll();state.routeReady=true;
 }
 function updateRouteInfo(route){
+ state.sensorSpecs=Object.fromEntries((route.visualization_sensors||route.sensors||[]).map(spec=>[spec.id,spec]));
+ state.bevStatus=route.simulator_bev||null;
  $('routeTitle').textContent=routePresentation(route).label;$('routeTitle').title=route.route_name||route.route_id;
  $('routeSubtitle').textContent=`${state.runInfo?.model||'Model'} · ${state.runInfo?.dataset||'数据未登记'} · ${(route.scenario||[]).join(', ')||'场景未登记'} · ${state.runInfo?.profile?.simulator||'CARLA'} ${route.client_version||state.runInfo?.profile?.carla_version||''}`;
  $('routeSubtitle').title=$('routeSubtitle').textContent;$('routeWorker').textContent=route.worker_id||'历史记录';
@@ -148,7 +168,7 @@ async function loadFrames(generation=state.generation){
  }
  const max=Math.max(0,state.frames.length-1);state.totalActions=Math.max(state.totalActions,state.frames.length?actionOf(state.frames.at(-1)):0);$('timeline').max=Math.max(1,state.totalActions);$('timeline').disabled=!state.frames.length;
  if(state.live&&state.frames.length)await display(max,generation);
- else if(state.frame)renderFrame();
+ else if(state.frame){if(state.cameraRetry)await renderCameras(generation);renderFrame();}
  $('timelineEnd').textContent=`共 ${state.totalActions} 次动作`;
 }
 async function display(index,generation=state.generation,requestedAction=null){
@@ -176,7 +196,15 @@ function renderEvents(route){const events=[];if(route.started_at)events.push({ti
  const brakes=state.frames.filter((f,i)=>i&&f.control?.brake>.5&&(state.frames[i-1].control?.brake||0)<=.5).slice(-5);for(const f of brakes)events.push({title:'控制事件 · 制动 > 0.5',detail:`frame ${f.carla_frame} · 仅控制信号，不是碰撞判定`,seq:f.seq});
  $('eventCount').textContent=events.length;$('eventList').innerHTML=events.map(e=>`<div class="event">${Number.isInteger(e.seq)?`<button data-seq="${e.seq}">定位</button>`:''}<strong>${esc(e.title)}</strong><small>${esc(e.detail)}</small></div>`).join('')||'<p class="muted">当前没有终止或控制事件</p>';$('eventList').querySelectorAll('[data-seq]').forEach(b=>b.onclick=()=>{setLive(false);const i=state.frames.findIndex(f=>f.seq>=Number(b.dataset.seq));display(Math.max(0,i));});
 }
-async function poll(){if(pollBusy)return;pollBusy=true;try{if(!state.run)await loadRuns();else{await loadRoutes();await loadFrames();}}catch(e){$('connection').textContent='连接暂不可用';notice(e.message);}finally{pollBusy=false;}}
+async function poll(){
+ if(pollBusy)return;pollBusy=true;
+ try{
+  if(!state.run)await loadRuns();
+  else{await loadRoutes();if(state.route&&!state.routeReady)await chooseRoute(state.route);await loadFrames();}
+  connectionReady();
+ }catch(e){$('connection').textContent='连接中断 · 正在重试';notice(e.message,'connection');}
+ finally{pollBusy=false;}
+}
 $('runSelect').onchange=e=>chooseRun(e.target.value).catch(e=>notice(e.message));$('routeFilter').oninput=renderRoutes;$('refreshBtn').onclick=()=>loadRuns().then(loadRoutes).catch(e=>notice(e.message));
 $('liveBtn').onclick=()=>{if(!state.runInfo?.process_alive){notice('该任务已结束；正在从首个动作播放历史回放。');display(0).then(startPlayback);return;}setLive(true);if(state.frames.length)display(state.frames.length-1);};$('timeline').oninput=e=>{setLive(false);state.playing=false;$('playBtn').textContent='▶';showAction(Number(e.target.value));};
 function step(delta){setLive(false);state.playing=false;$('playBtn').textContent='▶';showAction(state.requestedAction+delta);}$('prevBtn').onclick=()=>step(-1);$('nextBtn').onclick=()=>step(1);

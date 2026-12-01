@@ -4,6 +4,7 @@
   "storage_root": "./runs",
   "service": {"host": "127.0.0.1", "port": 29530, "poll_ms": 1000},
   "capture": {
+    "simulator_bev": {"enabled": true, "width": 1024, "height": 1024, "height_m": 50, "fov": 70, "image_hz": 4},
     "image_hz": 4, "max_camera_width": 640, "jpeg_quality": 85,
     "bev_max_width": 1024, "bev_jpeg_quality": 95,
     "bev_camera": {"enabled": false, "sensor_id": "bev", "width": 1024, "height": 1024, "disable_blur": true},

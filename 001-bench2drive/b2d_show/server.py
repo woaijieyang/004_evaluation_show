@@ -207,7 +207,8 @@ class Handler(BaseHTTPRequestHandler):
         usage = re.fullmatch(r'/api/runs/([^/]+)/resources', path)
         if usage:
             run = within(self.server.root, self.server.root/clean_id(usage[1]), True)
-            return self.respond(resource_usage(run, at=query.get('at', [None])[0]))
+            limit=min(180,max(1,int(query.get('limit',['180'])[0])))
+            return self.respond(resource_usage(run, limit=limit, at=query.get('at', [None])[0]))
         archive=re.fullmatch(r'/api/runs/([^/]+)/archive(?:/(download))?',path)
         if archive:
             run=self.server.root/clean_id(archive[1]);within(self.server.root,run,True)

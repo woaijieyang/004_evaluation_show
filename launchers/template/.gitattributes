@@ -1,0 +1,5 @@
+*.sh text eol=lf
+# CMD的CRLF直接存入仓库，确保单文件Raw下载也能在Windows运行。
+*.cmd -text whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
+*.md text eol=lf
+.gitattributes text eol=lf

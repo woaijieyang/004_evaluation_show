@@ -39,7 +39,7 @@ async function staleResourceCase(returnToSameTask){
   window:{E2E_OFFLINE:false,UsagePanel:{render:()=>{}}},
   api:async url=>{
    if(url.endsWith('/routes'))return {run:{pinned:false,observed_state:'finished'},routes:[{route_id:'old_route',status:'ended'}]};
-   if(url.endsWith('/resources')){resourceReady();return new Promise(r=>resolveResource=r);}
+   if(url.includes('/resources')){resourceReady();return new Promise(r=>resolveResource=r);}
    throw new Error('unexpected API '+url);
   }};
  const pending=routesHelper(context)();await ready;
@@ -89,17 +89,17 @@ test('Space on a disclosure retains native expand/collapse behavior',()=>{
 });
 
 
-function sceneFixture(assets){
- const nodes={},state={frame:{seq:0,display_images:assets},sensor:null,generation:1},context={window:{},Image:class{constructor(){this.naturalWidth=100;}async decode(){};}};
+function sceneFixture(assets,stall=false){
+ const nodes={},state={frame:{seq:0,display_images:assets},sensor:null,generation:1},context={window:{},setTimeout:(fn,ms)=>setTimeout(fn,stall?10:ms),clearTimeout,Image:class{constructor(){this.naturalWidth=100;}async decode(){if(stall)return new Promise(()=>{});};}};
  vm.createContext(context);vm.runInContext(fs.readFileSync(path.join(__dirname,'../web/scene.js'),'utf8'),context);
  const node=id=>nodes[id]||(nodes[id]={hidden:true,dataset:{}});
  const views=context.window.SceneViews.create({state,$:node,assetUrl:(asset,gt=false)=>'asset/'+asset.id+(gt?'?GT':''),value:String});
  return {nodes,state,views};
 }
-test('one camera slider selects all recorded sensors while the existing GT BEV stays separate',async()=>{
+test('camera chooser uses recorded Agent views and excludes the simulator BEV',async()=>{
  const assets=['CAM_FRONT','CAM_BACK','bev'].map((sensor_id,i)=>({sensor_id,id:i+1,seq:0,width:100,height:50,sensor_frame:200}));
  const f=sceneFixture(assets);await f.views.renderCameras(1);
- assert.equal(f.nodes.sensorSlider.max,3);assert.equal(f.state.sensor,'CAM_FRONT');
+ assert.equal(f.nodes.sensorSlider.max,2);assert.equal(f.state.sensor,'CAM_FRONT');
  assert.equal(f.nodes.bevImage.src,'asset/3?GT');
  await f.nodes.sensorSlider.oninput({target:{value:'1'}});
  const chosen=f.state.sensor;assert.notEqual(chosen,'CAM_FRONT');
@@ -108,10 +108,48 @@ test('one camera slider selects all recorded sensors while the existing GT BEV s
  assert.equal(f.state.sensor,chosen,'Changing frame asset order must not change selected camera');
  assert.equal(f.nodes.bevImage.src,'asset/3?GT','Camera selection must not change the BEV pane');
 });
+
+test('camera directions come from this route sensor configuration, not a fixed view list',async()=>{
+ const f=sceneFixture([{sensor_id:'rgb_0',id:1,seq:0,width:80,height:40,sensor_frame:20}]);
+ f.state.sensorSpecs={rgb_0:{id:'rgb_0',type:'sensor.camera.rgb',yaw:-90,pitch:0}};
+ await f.views.renderCameras(1);
+ assert.match(f.nodes.sensorName.textContent,/LEFT/);
+ assert.match(f.nodes.sensorName.textContent,/rgb_0/);
+ assert.equal(f.nodes.sensorSlider.max,1);
+});
+
+test('a stalled fetch times out instead of permanently locking polling',async()=>{
+ const begin=source.indexOf('async function api('),end=source.indexOf('\nconst post=',begin);
+ const context={window:{},AbortController,setTimeout:(fn,ms)=>setTimeout(fn,Math.min(ms,10)),clearTimeout,
+  fetch:(_url,options)=>new Promise((_resolve,reject)=>options?.signal?.addEventListener('abort',()=>reject(Object.assign(new Error('aborted'),{name:'AbortError'}))))};
+ vm.createContext(context);vm.runInContext(source.slice(begin,end)+';this.request=api;',context);
+ await assert.rejects(Promise.race([context.request('/test'),new Promise((_r,reject)=>setTimeout(()=>reject(new Error('request never settled')),100))]),/超时/);
+});
+
+test('poll recovers the connection label and retries interrupted route initialization',async()=>{
+ const begin=source.indexOf('async function poll()'),end=source.indexOf("\n$('runSelect')",begin);
+ const ready=source.match(/function connectionReady\(\)\{[\s\S]*?\n\}/)?.[0]||'';
+ const nodes={connection:{textContent:'连接暂不可用'},notice:{dataset:{kind:'connection'}}},state={run:'r',route:'q',routeReady:false};
+ let retries=0;
+ const context={state,pollBusy:false,window:{},$:id=>nodes[id]||(nodes[id]={dataset:{}}),notice:()=>{},
+  loadRoutes:async()=>{},loadFrames:async()=>{},loadRuns:async()=>{},chooseRoute:async()=>{retries++;state.routeReady=true;}};
+ vm.createContext(context);vm.runInContext(ready+'\n'+source.slice(begin,end)+';this.pollOnce=poll;',context);
+ await context.pollOnce();
+ assert.equal(retries,1);assert.match(nodes.connection.innerHTML||nodes.connection.textContent,/服务已连接/);
+});
 test('single-camera input is supported without inventing a missing BEV observation',async()=>{
  const f=sceneFixture([{sensor_id:'rgb_0',id:1,seq:0,width:1024,height:512,sensor_frame:20}]);
  await f.views.renderCameras(1);
  assert.equal(f.nodes.sensorSlider.disabled,true);assert.equal(f.nodes.sensorPosition.textContent,'1 / 1');
  assert.equal(f.nodes.bevImage.hidden,true);assert.equal(f.nodes.bevEmpty.hidden,false);
  assert.equal(f.nodes.heroImage.src,'asset/1');
+});
+
+test('a stalled image does not lock polling or leave an old image under a new camera label',async()=>{
+ const f=sceneFixture([{sensor_id:'CAM_FRONT',id:1,seq:0,width:80,height:40,sensor_frame:20}],true);
+ await Promise.race([f.views.renderCameras(1),new Promise((_resolve,reject)=>setTimeout(()=>reject(new Error('image never settled')),100))]);
+ assert.equal(f.state.cameraRetry,true);
+ assert.equal(f.nodes.heroImage.hidden,true);
+ assert.equal(f.nodes.cameraEmpty.hidden,false);
+ assert.match(f.nodes.cameraMeta.textContent,/加载失败/);
 });
