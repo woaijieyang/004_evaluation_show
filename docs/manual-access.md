@@ -33,7 +33,7 @@ bash b2d-show.sh status
 
 `doctor` 返回 `"ready": true` 表示配置、依赖和所需代码入口检查通过，**不表示模型已实际推理成功**。`start` 成功后打印页面地址；`status` 正常时包含 `"service": "E2E-AD-show"`。
 
-安装位置不是固定的。记下实际的 `SHOW` 和 `E2E_SHOW_PYTHON`；后续示例里的绝对路径都要换成自己的值。修改完整配置的方法见[项目配置说明](../001-bench2drive/README.md#2-配置文件与调整实例)。
+安装位置不是固定的。记下实际的 `SHOW` 和 `E2E_SHOW_PYTHON`；后续示例里的绝对路径都要换成自己的值。修改完整配置的方法见[项目配置说明](../001-bench2drive/README.md#3-配置清单)。
 
 ### 1.2 启动服务器上已有的服务
 

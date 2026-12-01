@@ -1,0 +1,154 @@
+'''记录入口的数据契约：坏输入在调用处报错，不污染异步写入线程。'''
+import threading
+import io
+import json
+import urllib.request
+import zipfile
+import numpy as np
+import pytest
+from PIL import Image
+from test_pipeline import environment
+from b2d_show.common import create_run
+from b2d_show.sdk import EvaluationRecorder
+from b2d_show.storage import RouteRecorder
+
+
+@pytest.fixture
+def recorder(environment,monkeypatch):
+    run,_=create_run(environment,'test_sdk','recording contract','fixture',[],dataset='fixture',count=1,kind='test')
+    monkeypatch.setenv('E2E_SHOW_RUN_DIR',str(run))
+    value=EvaluationRecorder();value.start_route({'route_index':0})
+    yield value
+    value.close()
+
+
+def test_image_is_a_snapshot_before_background_encoding(environment,monkeypatch):
+    release=threading.Event();consume=RouteRecorder._consume
+    def delayed(self):
+        release.wait(3)
+        consume(self)
+    monkeypatch.setattr(RouteRecorder,'_consume',delayed)
+    run,_=create_run(environment,'test_sdk','image ownership','fixture',[],kind='test')
+    monkeypatch.setenv('E2E_SHOW_RUN_DIR',str(run))
+    value=EvaluationRecorder();value.start_route({'route_index':0})
+    path=value.route.path
+    pixels=np.zeros((36,64,3),dtype=np.uint8);pixels[...,0]=240
+    try:
+        value.record({'carla_frame':10,'sim_time':.5},{'front':(10,pixels)})
+        pixels[:]=0
+    finally:
+        release.set();value.close()
+    with Image.open(next((path/'images').glob('*.jpg'))) as image:
+        assert np.asarray(image)[...,0].mean()>220,'调用者复用buffer不能改变已提交图像'
+
+
+@pytest.mark.parametrize('bad',[
+    {'carla_frame':True,'sim_time':.5},
+    {'carla_frame':10,'sim_time':float('nan')},
+    {'carla_frame':10,'sim_time':.5,'pose':{'xyz':[0,1],'yaw':0}},
+    {'carla_frame':10,'sim_time':.5,'control':{'throttle':float('inf')}},
+])
+def test_bad_frame_is_rejected_before_enqueue_and_writer_survives(recorder,bad):
+    with pytest.raises(ValueError):recorder.record(bad)
+    assert recorder.route.count==0 and recorder.route.writer_error is None
+    assert recorder.record({'carla_frame':10,'sim_time':.5})
+
+
+@pytest.mark.parametrize('image',[
+    (10,np.zeros((2,2,4),dtype=np.uint8)),
+    (10,np.zeros((2,2,3),dtype=np.float32)),
+    (11,np.zeros((2,2,3),dtype=np.uint8)),
+])
+def test_invalid_or_future_image_is_rejected_at_the_caller(recorder,image):
+    with pytest.raises(ValueError):recorder.record({'carla_frame':10,'sim_time':.5},{'front':image})
+    assert recorder.route.count==0
+
+
+@pytest.mark.parametrize('bad',[{'carla_frame':9,'sim_time':.6},{'carla_frame':11,'sim_time':.4}])
+def test_route_clock_cannot_go_backwards(recorder,bad):
+    recorder.record({'carla_frame':10,'sim_time':.5})
+    with pytest.raises(ValueError,match='回退'):recorder.record(bad)
+    assert recorder.route.count==1
+    assert recorder.record({'carla_frame':11,'sim_time':.6})
+
+
+def test_sdk_without_wrapper_has_an_actionable_error(monkeypatch):
+    monkeypatch.delenv('E2E_SHOW_RUN_DIR',raising=False)
+    with pytest.raises(RuntimeError,match='b2d-show.sh run'):
+        EvaluationRecorder()
+
+
+def test_configured_camera_roles_are_shared_by_http_and_offline_archive(environment):
+    from b2d_show.server import ShowServer
+    from b2d_show.video import export_task_archive
+    environment['retention']={'keep_latest_tasks':20,'ttl_hours':48}
+    run,_=create_run(environment,'test_sdk','camera protocol','fixture',[],dataset='fixture',count=1,kind='test')
+    sensors=[{'id':'rgb_0','type':'sensor.camera.rgb','yaw':-90,'pitch':0},
+             {'id':'overhead_custom','type':'sensor.camera.rgb','yaw':0,'pitch':-90,
+              'x':0,'y':0,'z':50,'width':64,'height':36,'fov':70}]
+    recorder=RouteRecorder(run,{'route_index':0,'sensors':sensors,'visualization_sensors':sensors},environment['capture'])
+    recorder.submit({'carla_frame':10,'sim_time':.5,'pose':{'xyz':[0,0,0],'yaw':0}},
+                    {'rgb_0':(10,np.full((36,64,3),120,dtype=np.uint8)),
+                     'overhead_custom':(10,np.full((36,64,3),160,dtype=np.uint8))})
+    recorder.close({'official_result':{'status':'PROTOCOL_FIXTURE'}})
+    server=ShowServer(environment);thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
+    try:
+        base='http://127.0.0.1:'+str(server.server_address[1])+'/api/runs/'+run.name+'/routes/'+recorder.route_id
+        with urllib.request.urlopen(base+'/frame?seq=0') as response:frame=json.load(response)['frame']
+        cameras={a['sensor_id']:a for a in frame['display_images']}
+        assert cameras['rgb_0']['camera']['direction']=='left'
+        assert cameras['overhead_custom']['camera']['role']=='simulator_bev'
+        with urllib.request.urlopen(base+'/assets/'+str(cameras['overhead_custom']['id'])+'?view=bev-v1') as response:
+            assert response.headers['Content-Type']=='image/png'
+            with Image.open(io.BytesIO(response.read())) as picture:assert picture.width==1024
+    finally:
+        server.shutdown();server.server_close();server.exports.shutdown();thread.join()
+    result=export_task_archive(run)
+    assert result['status']=='ready',result
+    with zipfile.ZipFile(run/'exports/task-replay.zip') as archive:
+        manifest=json.loads(archive.read('task-data.js').decode().split('=',1)[1].strip().rstrip(';'))
+        assert manifest['policy']=={'keep_latest_tasks':20,'ttl_hours':48}
+        text=archive.read('routes/'+recorder.route_id+'/data.js').decode()
+        bundle=json.loads(text.split('=',1)[1].strip().rstrip(';'))
+        assert {a['sensor_id']:a['camera'] for a in bundle['assets']}=={key:row['camera'] for key,row in cameras.items()}
+        observer=next(a for a in bundle['assets'] if a['camera']['role']=='simulator_bev')
+        assert observer['path'].endswith('.bev.png') and observer['raw_path'].endswith('.jpg')
+
+
+def test_data_modules_do_not_import_the_http_server():
+    import ast
+    from pathlib import Path
+    from b2d_show import storage,sdk,video
+    for module in [storage,sdk,video]:
+        tree=ast.parse(Path(module.__file__).read_text())
+        assert not any(isinstance(node,ast.ImportFrom) and node.module=='server' for node in ast.walk(tree)),module.__name__
+
+
+def test_public_vl_message_owns_its_data_and_reports_unknown_fields(monkeypatch):
+    from b2d_show.sdk import publish_vl
+    from b2d_show import integration
+    STATE={}
+    monkeypatch.setattr(integration,'STATE',STATE)
+    nodes=[{'name':'visible user node'}]
+    publish_vl(question='fixture',answer='public text',reasoning_nodes=nodes)
+    nodes[0]['name']='mutated'
+    assert STATE['vl']['reasoning_nodes'][0]['name']=='visible user node'
+    with pytest.raises(ValueError,match='未知'):
+        publish_vl(unknown_field='typo')
+
+
+def test_public_prediction_reports_non_json_data_at_the_caller():
+    from b2d_show.sdk import publish_prediction
+    with pytest.raises(ValueError,match='JSON'):
+        publish_prediction({'source':'fixture','coordinates':'local','paths':[],
+                            'unsupported':np.zeros((1,),dtype=np.float32)})
+
+
+def test_export_cache_uses_the_renderer_protocol_identity(tmp_path):
+    from b2d_show.common import atomic_json,PRESENTATION_VERSION
+    from b2d_show.storage import export_status
+    (tmp_path/'video').mkdir()
+    atomic_json(tmp_path/'video/export.json',{'status':'ready','presentation_version':PRESENTATION_VERSION-1})
+    assert export_status(tmp_path)['status']=='stale'
+    atomic_json(tmp_path/'video/export.json',{'status':'ready','presentation_version':PRESENTATION_VERSION})
+    assert export_status(tmp_path)['status']=='ready'

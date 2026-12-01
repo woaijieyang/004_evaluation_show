@@ -2,16 +2,10 @@
 // 统一视图模块：消费标准frame/map/asset数据，不导入模型、不加载权重。
 window.SceneViews={
  create({state,$,assetUrl,value}){
-const isBev=x=>/(^bev$|bird.?eye|top.?down)/i.test(x.sensor_id)||Number(state.sensorSpecs?.[x.sensor_id]?.pitch)<=-60;
+// 方向与角色由模拟器模块统一解释；视图层只消费数据描述。
+const isBev=x=>x.camera?.role==='simulator_bev'||(!x.camera&&/(^bev$|bird.?eye|top.?down)/i.test(x.sensor_id));
 const escapeLabel=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-function cameraLabel(asset){
- const spec=state.sensorSpecs?.[asset.sensor_id],yaw=Number(spec?.yaw);
- const names=['FRONT','FRONT RIGHT','RIGHT','REAR RIGHT','REAR','REAR LEFT','LEFT','FRONT LEFT'];
- const chinese={'FRONT':'前视','FRONT RIGHT':'右前','RIGHT':'右视','REAR RIGHT':'右后','REAR':'后视','REAR LEFT':'左后','LEFT':'左视','FRONT LEFT':'左前'};
- const configured=String(asset.sensor_id).toUpperCase().replace(/^CAM_?/,'').replace(/BACK/g,'REAR').replace(/_/g,' ');
- const direction=chinese[configured]?configured:Number.isFinite(yaw)?names[Math.round(((yaw%360)+360)%360/45)%8]:configured;
- return chinese[direction]?direction+' / '+chinese[direction]+' · '+asset.sensor_id:asset.sensor_id+' · 方向未标注';
-}
+function cameraLabel(asset){return asset.camera?.label||asset.sensor_id+' · 方向未标注';}
 
 function cameraAssets(){
  // 固定sensor ID顺序，让视角滑条在不同动作之间保持稳定。
@@ -102,7 +96,18 @@ function drawPred(){const view=context('predictionCanvas');if(!view)return;const
  c.strokeStyle='#e8eef3';c.beginPath();const [zx,zy]=xy([0,0]);c.moveTo(25,zy);c.lineTo(w-15,zy);c.moveTo(zx,10);c.lineTo(zx,h-15);c.stroke();
  paths.forEach((p,i)=>path(c,p.points,xy,['#e78749','#168b91','#6089c7','#a784b8','#b3a55e','#d27c94'][i%6],2));c.beginPath();c.arc(zx,zy,3,0,7);c.fillStyle='#243f53';c.fill();c.font='12px sans-serif';c.fillStyle='#8ba0af';c.textAlign='left';c.fillText('axis1 ↑',8,15);c.fillText('axis0 →',w-60,h-6);
 }
-function drawControls(){const view=context('controlChart');if(!view)return;const {c,w,h}=view;const rows=state.frames.slice(Math.max(0,state.index-200),state.index+1);c.strokeStyle='#edf1f5';for(const y of [15,h/2,h-15]){c.beginPath();c.moveTo(17,y);c.lineTo(w-17,y);c.stroke();}if(rows.length<2)return;for(const [key,color] of [['throttle','#008f85'],['brake','#d45e6c'],['steer','#e78749']]){const pts=rows.map((f,i)=>[i,key==='steer'?((f.control?.[key]||0)+1)/2:(f.control?.[key]||0)]);path(c,pts,p=>[17+p[0]*(w-34)/(rows.length-1),h-15-p[1]*(h-30)],color,1.7);}}
+function drawControls(){
+ const view=context('controlChart');if(!view)return;const {c,w,h}=view;
+ const rows=state.frames.slice(Math.max(0,state.index-200),state.index+1);
+ c.strokeStyle='#edf1f5';for(const y of [15,h/2,h-15]){c.beginPath();c.moveTo(17,y);c.lineTo(w-17,y);c.stroke();}
+ if(rows.length<2)return;
+ for(const [key,color] of [['throttle','#008f85'],['brake','#d45e6c'],['steer','#e78749']]){
+  let segment=[];
+  const flush=()=>{if(segment.length>1)path(c,segment,p=>[17+p[0]*(w-34)/(rows.length-1),h-15-p[1]*(h-30)],color,1.7);segment=[];};
+  rows.forEach((frame,i)=>{const value=frame.control?.[key];if(typeof value!=='number'||!Number.isFinite(value)){flush();return;}segment.push([i,key==='steer'?(value+1)/2:value]);});
+  flush();
+ }
+}
 function drawAll(){drawMap();drawPred();drawControls();}
 
  $('sensorSlider').oninput=event=>{

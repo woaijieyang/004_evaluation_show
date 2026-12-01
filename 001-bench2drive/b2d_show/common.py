@@ -10,6 +10,8 @@ import subprocess
 import uuid
 from contextlib import contextmanager
 
+# 展示产物协议标识，供记录读取与导出共用。
+PRESENTATION_VERSION = 4
 HOME = Path(__file__).resolve().parent.parent
 ALLOWED_ROOT = Path(os.environ.get('E2E_SHOW_ALLOWED_ROOT', str(HOME.parent))).resolve()
 

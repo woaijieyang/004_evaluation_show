@@ -12,114 +12,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
 
 from .common import HOME, atomic_json, clean_id, now, process_alive, within, task_workers, metadata_lock, normalize_retention
-from .storage import connect_route
-
-def read_json(path, default=None):
-    try:
-        return json.loads(Path(path).read_text())
-    except (OSError, ValueError):
-        return default
-
-
-def route_metadata(path):
-    '''worker级作废标记独立保存，避免记录线程写回时覆盖审计结论。'''
-    path=Path(path); meta=read_json(path/'route.json', {})
-    worker_id=meta.get('worker_id')
-    if worker_id:
-        worker_dir=path.parent.parent/'workers'/clean_id(worker_id)
-        worker=read_json(worker_dir/'worker.json',{})
-        # 硬退出不会执行recorder.close；由独立worker终态识别未正常封存的路线。
-        if meta.get('status') in ['starting','running'] and worker.get('status') in ['finished','error','interrupted']:
-            meta.update(status='interrupted',interrupted=True,
-                        interruption={'reason':'worker ended without normal route closure','exit_code':worker.get('exit_code')})
-        marker=worker_dir/'invalidated.json'
-        invalid=read_json(marker)
-        if invalid:
-            meta.update(invalidated=True, interrupted=True, status='invalid', invalid_reason=invalid.get('reason'))
-    for spec in meta.get('visualization_sensors',[]):
-        if spec.get('visualization_attributes',{}).get('enable_postprocess_effects')=='false':
-            meta['bev_quality_warning']='此尝试使用早期BEV曝光设置，画面可能偏暗，原始记录保留；新启动已改为保留曝光、仅去除模糊。'
-    return meta
-
-
-def completed_routes(run):
-    '''按逻辑路线名与repetition去重；同一路线的重试不能顶替其他计划路线。'''
-    result={}
-    for file in Path(run).glob('routes/*/result.json'):
-        meta=route_metadata(file.parent); record=read_json(file, {})
-        if meta.get('status')!='ended' or meta.get('interrupted') or meta.get('invalidated') or not record.get('official_result'):
-            continue
-        key=(meta.get('route_name') or str(meta.get('route_index',meta.get('route_id'))),meta.get('repetition',0))
-        if key not in result or str(meta.get('ended_at',''))>str(result[key].get('ended_at','')):
-            result[key]=meta
-    return result
-
-def run_info(path):
-    run = read_json(path / 'run.json')
-    if not run:
-        return None
-    state = read_json(path / 'process.json', {})
-    workers=task_workers(path)
-    alive = any(w['process_alive'] for w in workers) if workers else process_alive(state.get('pid', 0), state.get('start_ticks', ''))
-    run['process_alive'] = alive
-    if run['status'] in ['starting', 'running'] and not alive:
-        run['observed_state'] = '进程已离线 / 记录未正常封存'
-    else:
-        run['observed_state'] = run['status']
-    routes = [route_metadata(p.parent) for p in path.glob('routes/*/route.json')]
-    routes = [x for x in routes if x]
-    finished_routes = len(completed_routes(path))
-    expected = run.get('expected_routes')
-    task_complete = bool(expected and finished_routes >= expected)
-    if expected and not alive and finished_routes < expected:
-        run['observed_state'] = '等待剩余路线 / %s条已有官方结果，共计划%s条' % (finished_routes, expected)
-    elif task_complete and not alive:
-        run['observed_state']='finished'
-    run.update(route_count=len(routes), frames_written=sum(x.get('frames_written', 0) for x in routes),
-               finished_routes=finished_routes, task_complete=task_complete,
-               task_id=run.get('task_id',run['run_id']),worker_count=len(workers),active_workers=sum(w['process_alive'] for w in workers),
-               cache_expired_at=run.get('cache_expired_at'),
-               storage_bytes=storage_bytes(path))
-    # 返回页面需要的元信息，不把完整命令/潜在环境字段混入列表。
-    return {k: run.get(k) for k in ['run_id','task_id','display_name','dataset','expected_routes','finished_routes','task_complete','kind','worker_count','active_workers', 'label', 'model', 'created_at', 'ended_at', 'status', 'observed_state', 'process_alive', 'pinned', 'profile_name', 'profile', 'route_count', 'frames_written', 'storage_bytes', 'exit_code','cache_expired_at']}
-
-SIZE_CACHE={}
-def storage_bytes(path):
-    key=str(path);cached=SIZE_CACHE.get(key)
-    if cached and time.monotonic()-cached[0]<15:return cached[1]
-    size=sum(f.stat().st_size for f in path.rglob('*') if f.is_file() and not f.is_symlink())
-    SIZE_CACHE[key]=(time.monotonic(),size);return size
-
-def route_summary(path):
-    meta = route_metadata(path)
-    conn = connect_route(path)
-    if conn:
-        try:
-            row = conn.execute('SELECT count(*) n,min(seq) first,max(seq) last,min(sim_time) t0,max(sim_time) t1 FROM frames').fetchone()
-            meta.update(dict(row))
-        finally:
-            conn.close()
-    meta['result'] = read_json(path / 'result.json')
-    meta['total_actions']=max(meta.get('total_actions',0),meta.get('frames_seen',0),(meta.get('last') or 0)+1 if meta.get('n') else 0)
-    meta['export'] = export_status(path)
-    return meta
-
-
-def export_status(route):
-    from .video import PRESENTATION_VERSION
-    status = read_json(Path(route)/'video/export.json', {'status':'not_requested'})
-    if status.get('status')=='ready' and status.get('presentation_version') != PRESENTATION_VERSION:
-        return dict(status, status='stale', reason='BEV与地图标注已更新，请重新生成MP4')
-    return status
-
-
-def resource_usage(run_dir, limit=180, at=None):
-    '''监控代码集中在独立目录；HTTP层只负责按任务身份读取。'''
-    import importlib.util
-    path = HOME/'GPU-CPU-usage-record/monitor.py'
-    spec = importlib.util.spec_from_file_location('e2e_usage', path)
-    module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
-    return module.read_usage(run_dir, limit=limit, at=at)
+from .storage import (connect_route, read_json, route_metadata, completed_routes, run_info,
+                      storage_bytes, route_summary, export_status, resource_usage)
 
 class ShowServer(ThreadingHTTPServer):
     daemon_threads = True
@@ -265,7 +159,9 @@ class Handler(BaseHTTPRequestHandler):
                 payload.setdefault('action_index',payload['seq']+1)
                 images = conn.execute('SELECT a.* FROM assets a JOIN (SELECT sensor_id,max(seq) s FROM assets WHERE seq<=? GROUP BY sensor_id) b ON a.sensor_id=b.sensor_id AND a.seq=b.s ORDER BY a.id', (requested,)).fetchall()
                 # 重用较早的已采集图像时明确标记其观察帧，绝不宣称新帧已有图像。
-                payload['display_images'] = [dict(x) for x in images if within(route,route/x['path']).is_file()]
+                from .simulator import camera_description, sensor_spec
+                metadata=route_metadata(route)
+                payload['display_images'] = [dict(x,camera=camera_description(x['sensor_id'],sensor_spec(metadata,x['sensor_id']))) for x in images if within(route,route/x['path']).is_file()]
                 payload['image_cache_expired']=bool(read_json(route/'route.json',{}).get('cache_expired_at'))
                 return self.respond({'frame': payload})
             asset = re.fullmatch(r'assets/(\d+)', action)
@@ -274,8 +170,8 @@ class Handler(BaseHTTPRequestHandler):
                 if row is None:
                     raise FileNotFoundError(asset[1])
                 if query.get('view') == ['bev-v1']:
-                    from .presentation import is_bev, bev_png
-                    if not is_bev(row['sensor_id']):
+                    from .simulator import is_bev, bev_png, sensor_spec
+                    if not is_bev(row['sensor_id'],sensor_spec(route_metadata(route),row['sensor_id'])):
                         raise ValueError('此资源不是俯视相机')
                     return self.image_bytes(bev_png(route, row, conn))
                 return self.file(within(route, route / row['path'], True))

@@ -169,7 +169,7 @@ def execute(args,config):
         active=any(w['process_alive'] for w in workers)
         terminal='error' if any(w['status']=='error' for w in workers) else ('interrupted' if any(w['status']=='interrupted' for w in workers) else 'finished')
         current.update(status='running' if active else terminal,worker_count=len(workers),capture_routes=len(list(run_dir.glob('routes/*/route.json'))))
-        from .server import completed_routes
+        from .storage import completed_routes
         current['finished_routes']=len(completed_routes(run_dir))
         if not active and current.get('expected_routes') and current['finished_routes']>=current['expected_routes']:
             current['status']='finished'
@@ -200,7 +200,7 @@ def cleanup_owned_engines(run_dir,worker_id=None):
     return results
 
 def cleanup(config,apply=False):
-    from .server import read_json,run_info
+    from .storage import read_json,run_info
     root=Path(config['storage_root']);rows=[];total=0
     for p in root.glob('*/run.json'):
         info=run_info(p.parent)
@@ -266,7 +266,7 @@ def main():
     if args.action=='start':ensure_server(config);print('http://127.0.0.1:%s/'%config['service']['port']);return 0
     if args.action=='status':print(json.dumps(health(config) or {'status':'offline'},ensure_ascii=False,indent=2));return 0
     if args.action=='list':
-        from .server import run_info
+        from .storage import run_info
         print(json.dumps([run_info(p.parent) for p in Path(config['storage_root']).glob('*/run.json')],ensure_ascii=False,indent=2));return 0
     if args.action=='cleanup':print(json.dumps(cleanup(config,args.apply),ensure_ascii=False,indent=2));return 0
     if args.action=='export':

@@ -109,13 +109,20 @@ test('camera chooser uses recorded Agent views and excludes the simulator BEV',a
  assert.equal(f.nodes.bevImage.src,'asset/3?GT','Camera selection must not change the BEV pane');
 });
 
-test('camera directions come from this route sensor configuration, not a fixed view list',async()=>{
- const f=sceneFixture([{sensor_id:'rgb_0',id:1,seq:0,width:80,height:40,sensor_frame:20}]);
- f.state.sensorSpecs={rgb_0:{id:'rgb_0',type:'sensor.camera.rgb',yaw:-90,pitch:0}};
+test('camera chooser displays the backend camera description without guessing a model layout',async()=>{
+ const f=sceneFixture([{sensor_id:'rgb_0',id:1,seq:0,width:80,height:40,sensor_frame:20,camera:{role:'agent_camera',label:'LEFT / 左视 · rgb_0'}}]);
  await f.views.renderCameras(1);
  assert.match(f.nodes.sensorName.textContent,/LEFT/);
  assert.match(f.nodes.sensorName.textContent,/rgb_0/);
  assert.equal(f.nodes.sensorSlider.max,1);
+});
+
+test('simulator role remains authoritative for a custom observer sensor ID',async()=>{
+ const f=sceneFixture([{sensor_id:'rgb_0',id:1,seq:0,width:80,height:40,sensor_frame:20,camera:{role:'agent_camera',label:'FRONT / 前视 · rgb_0'}},
+ {sensor_id:'overhead_custom',id:2,seq:0,width:80,height:80,sensor_frame:20,camera:{role:'simulator_bev',label:'TOP DOWN'}}]);
+ await f.views.renderCameras(1);
+ assert.equal(f.nodes.sensorSlider.max,1);
+ assert.equal(f.nodes.bevImage.src,'asset/2?GT');
 });
 
 test('a stalled fetch times out instead of permanently locking polling',async()=>{
@@ -152,4 +159,25 @@ test('a stalled image does not lock polling or leave an old image under a new ca
  assert.equal(f.nodes.heroImage.hidden,true);
  assert.equal(f.nodes.cameraEmpty.hidden,false);
  assert.match(f.nodes.cameraMeta.textContent,/加载失败/);
+});
+
+test('missing telemetry is shown as unknown while a measured zero remains zero',()=>{
+ const begin=source.indexOf('function renderFrame()'),end=source.indexOf('function renderEvents(',begin);
+ for(const [speed,expected] of [[undefined,'—'],[0,'0.0']]){
+  const nodes={},frame={seq:0,sim_time:0,carla_frame:1};if(speed!==undefined)frame.speed_mps=speed;
+  const context={state:{frame,frames:[frame],routes:[],index:0,totalActions:1,requestedAction:1},window:{},
+   $:id=>nodes[id]||(nodes[id]={style:{}}),actionOf:f=>f.seq+1,value:(x,d=1)=>typeof x==='number'&&Number.isFinite(x)?x.toFixed(d):'—'};
+  vm.createContext(context);vm.runInContext(source.slice(begin,end)+';renderFrame();',context);
+  assert.equal(nodes.speed.textContent,expected);
+ }
+});
+
+test('control curves do not turn missing values into zero or join across missing samples',()=>{
+ const scene=fs.readFileSync(path.join(__dirname,'../web/scene.js'),'utf8');
+ const begin=scene.indexOf('function drawControls()'),end=scene.indexOf('function drawAll()',begin),draws=[];
+ const c={beginPath(){},moveTo(){},lineTo(){},stroke(){}};
+ const context={state:{frames:[{control:{throttle:.2}},{control:{}},{control:{throttle:.4}}],index:2},
+  context:()=>({c,w:200,h:100}),path:(_c,points)=>{if(points.length>1)draws.push(points);}};
+ vm.createContext(context);vm.runInContext(scene.slice(begin,end)+';drawControls();',context);
+ assert.equal(draws.length,0);
 });

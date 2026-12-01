@@ -1,9 +1,20 @@
-"""通用版本化采集接口：其他benchmark不必仿造Bench2Drive的私有类。"""
-import os
-from pathlib import Path
+"""公开SDK入口：路线记录接口与可选模型/VL输出发布，不加载任何模型。"""
 import json
-from .common import atomic_json
-from .storage import RouteRecorder
+from pathlib import Path
+from .common import jsonable
+from .storage import EvaluationRecorder, RouteRecorder
+from .simulator import SimulatorBEV
+
+__all__=['EvaluationRecorder','SimulatorBEV','publish_prediction','publish_vl']
+
+
+def _message_snapshot(value,name):
+    '''公开消息统一做有限JSON校验、2MiB限制和独立快照，不持有Tensor或可变引用。'''
+    try:encoded=json.dumps(value,ensure_ascii=False,allow_nan=False)
+    except (ValueError,TypeError) as exc:
+        raise ValueError(name+'必须为有限JSON；Tensor需先选择样本并转为列表') from exc
+    if len(encoded.encode())>2*1024**2:raise ValueError(name+'超过2MiB；请只发布公开结果')
+    return json.loads(encoded)
 
 
 def prediction_snapshot(prediction):
@@ -18,10 +29,7 @@ def prediction_snapshot(prediction):
         if not isinstance(prediction.get(field), str):
             raise ValueError('prediction.'+field+'必须为字符串')
     # JSON往返得到独立快照；调用者随后原地修改预测不会污染已记录结果。
-    snapshot = json.dumps(prediction, ensure_ascii=False, allow_nan=False)
-    if len(snapshot.encode()) > 2*1024**2:
-        raise ValueError('单步预测超过2MiB；请提取最终结果，不发布全量feature')
-    value = json.loads(snapshot)
+    value = _message_snapshot(prediction,'prediction')
     paths=value.get('paths')
     if paths is not None:
         if not isinstance(paths,list):
@@ -41,31 +49,39 @@ def publish_prediction(prediction):
     from .integration import STATE
     STATE['prediction'] = prediction_snapshot(prediction)
 
-class EvaluationRecorder:
-    """在b2d-show.sh run环境内按episode/路线开始、记录、结束。"""
-    def __init__(self):
-        self.run_dir=Path(os.environ['E2E_SHOW_RUN_DIR']).resolve()
-        self.run=json.loads((self.run_dir/'run.json').read_text());self.route=None
-    def start_route(self, metadata, map_data=None):
-        if self.route is not None:raise RuntimeError('先结束上一条路线')
-        self.route=RouteRecorder(self.run_dir,metadata,self.run['config']['capture'])
-        if map_data is not None:atomic_json(self.route.path/'map.json',map_data)
-        return self.route.route_id
-    def record(self, frame, images=None):
-        """frame包含真实frame/time/pose/control等；images为sensor_id→(frame,uint8 RGB HWC)。"""
-        if self.route is None:raise RuntimeError('先调用start_route')
-        if not isinstance(frame.get('carla_frame'),int) or not isinstance(frame.get('sim_time'),(int,float)):
-            raise ValueError('需要真实整数carla_frame与数值sim_time')
-        if frame.get('prediction') is not None:
-            frame=dict(frame,prediction=prediction_snapshot(frame['prediction']))
-        # VL字段放frame.vl：instruction、question、answer、reasoning_nodes、action等。
-        return self.route.submit(frame,images)
-    def end_route(self,result):
-        if self.route:self.route.close(result);self.route=None
-    def close(self):
-        if self.route:self.route.close();self.route=None
 
 def publish_vl(**fields):
     """可选：在实际VLM调用返回处发布可见的任务输入/输出；不读取凭据或隐藏上下文。"""
     from .integration import STATE
-    STATE['vl']={k:v for k,v in fields.items() if k in ['instruction','question','answer','reasoning_nodes','action','latency_ms','request_id','source_frame']}
+    allowed={'instruction','question','answer','reasoning_nodes','action','latency_ms','request_id','source_frame'}
+    unknown=set(fields)-allowed
+    if unknown:raise ValueError('未知VL字段：'+','.join(sorted(unknown)))
+    STATE['vl']=_message_snapshot(fields,'VL消息')
+
+ADAPTER_HOOKS = []
+
+def latest_prediction(module, output, extractor=None, kind='prediction'):
+    '''由使用者的 adapter 提取公开输出；核心不认识或加载任何模型。'''
+    from .integration import STATE
+    if not STATE['active'] or extractor is None:
+        return
+    prediction = extractor(module, output)
+    if prediction is not None:
+        if kind == 'navigation':
+            STATE['tick'] = jsonable(prediction)
+        else:
+            publish_prediction(prediction)
+
+def load_adapter(path):
+    '''只有用户显式传入 --adapter 才加载此文件；不扫描模型目录或下载权重。'''
+    import importlib.util
+    path = Path(path).resolve()
+    spec = importlib.util.spec_from_file_location('e2e_user_adapter', str(path))
+    module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
+    hooks = getattr(module, 'HOOKS', [])
+    for hook in hooks:
+        if not all(isinstance(hook.get(k), str) for k in ['module', 'class', 'method']):
+            raise ValueError('adapter HOOKS需要module/class/method字符串')
+        if not callable(hook.get('extract')):
+            raise ValueError('adapter HOOKS.extract必须为函数')
+    ADAPTER_HOOKS.extend(hooks)

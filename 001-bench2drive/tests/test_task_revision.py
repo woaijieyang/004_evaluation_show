@@ -70,7 +70,8 @@ def test_mp4_default_and_optional_parallel_layout(environment):
     main=export_video(route.path)
     assert main['status']=='ready' and main['layout']['include_other_cameras'] is False and main['layout']['bev_sensor']=='bev'
     alternate=export_video(route.path,{'include_other_cameras':True,'include_world_map':True,'include_model_prediction':True})
-    assert alternate['status']=='ready' and alternate['layout']['include_world_map'] and alternate['presentation_version']==3
+    from b2d_show.video import PRESENTATION_VERSION
+    assert alternate['status']=='ready' and alternate['layout']['include_world_map'] and alternate['presentation_version']==PRESENTATION_VERSION
 
 def test_two_workers_create_one_complete_task(environment,tmp_path):
     import subprocess,sys,threading

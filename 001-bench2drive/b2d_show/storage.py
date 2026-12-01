@@ -1,4 +1,4 @@
-"""异步路线记录：同一条SQLite帧记录关联位姿、控制、模型输出和原始相机帧号。"""
+"""记录模块：输入校验、路线生命周期、异步写入及任务/路线的只读查询。"""
 import io
 import json
 import os
@@ -9,13 +9,56 @@ import threading
 import time
 import uuid
 
-from .common import atomic_json, clean_id, jsonable, now, within
+from .common import HOME, atomic_json, clean_id, jsonable, now, within, task_workers, process_alive
 
 SCHEMA = '''
 CREATE TABLE IF NOT EXISTS frames(seq INTEGER PRIMARY KEY, carla_frame INTEGER, sim_time REAL, payload TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS by_carla_frame ON frames(carla_frame);
 CREATE TABLE IF NOT EXISTS assets(id INTEGER PRIMARY KEY, seq INTEGER, sensor_id TEXT, sensor_frame INTEGER, path TEXT UNIQUE, width INTEGER, height INTEGER, bytes INTEGER);
 '''
+
+def recording_snapshot(payload, images=None):
+    '''在进入队列前建立独立帧与RGB快照；错误输入不会污染后台写入线程。
+
+    frame为JSON对象，carla_frame=int、sim_time=有限秒数。
+    images为sensor_id→(源frame, uint8 RGB(H,W,3))；图像不能晚于当前动作。
+    '''
+    import math
+    import numbers
+    import numpy as np
+    if not isinstance(payload,dict):raise ValueError('frame必须为dict')
+    frame=jsonable(payload)
+    if type(frame.get('carla_frame')) is not int or frame['carla_frame']<0:
+        raise ValueError('carla_frame必须为非负整数，不能用bool代替')
+    def finite(value):
+        return type(value) in [int,float] and math.isfinite(value)
+    if not finite(frame.get('sim_time')):raise ValueError('sim_time必须为有限数值')
+    pose=frame.get('pose')
+    if pose is not None:
+        if not isinstance(pose,dict) or not isinstance(pose.get('xyz'),list) or len(pose['xyz'])!=3 or not all(finite(v) for v in pose['xyz']):
+            raise ValueError('pose.xyz必须为有限数值列表，shape=(3,)')
+        if not finite(pose.get('yaw')):raise ValueError('pose.yaw必须为有限角度')
+    control=frame.get('control')
+    if control is not None:
+        if not isinstance(control,dict):raise ValueError('control必须为dict')
+        for key in ['throttle','brake','steer']:
+            if key in control and not finite(control[key]):raise ValueError('control.'+key+'必须为有限数值')
+    try:json.dumps(frame,ensure_ascii=False,allow_nan=False)
+    except (ValueError,TypeError) as exc:raise ValueError('frame包含无效JSON数值或结构') from exc
+    if images is not None and not isinstance(images,dict):raise ValueError('images必须为dict')
+    snapshot={}
+    for sensor_id,sample in (images or {}).items():
+        if not isinstance(sensor_id,str) or not sensor_id:raise ValueError('sensor_id必须为非空字符串')
+        if not isinstance(sample,(tuple,list)) or len(sample)!=2:raise ValueError('图像样本必须为(sensor_frame, RGB)')
+        source,rgb=sample
+        if isinstance(source,bool) or not isinstance(source,numbers.Integral) or not 0<=source<=frame['carla_frame']:
+            raise ValueError('sensor_frame必须为不晚于动作的非负整数')
+        if not isinstance(rgb,np.ndarray) or rgb.dtype!=np.uint8 or rgb.ndim!=3 or rgb.shape[2]!=3 or not all(rgb.shape[:2]):
+            raise ValueError('图像必须为uint8 RGB，shape=(H,W,3)')
+        # 调用者返回后可立即复用原始buffer；后台只持有此独立副本。
+        snapshot[sensor_id]=(int(source),rgb.copy(order='C'))
+    return frame,snapshot
+
 
 class RouteRecorder:
     """有界队列；满队列明确记录drop数，绝不阻塞模型等待磁盘/图像编码。"""
@@ -35,6 +78,7 @@ class RouteRecorder:
         self.dropped = 0
         self.image_bytes = 0
         self.writer_error = None
+        self._last_clock = None
         self._write_meta()
         self.worker = threading.Thread(target=self._consume, name='b2d-show-writer', daemon=True)
         self.worker.start()
@@ -50,8 +94,14 @@ class RouteRecorder:
     def submit(self, payload, images=None):
         if self.closed:
             raise RuntimeError('路线已经封存')
+        if self.writer_error:raise RuntimeError('记录写入已失败：'+self.writer_error)
+        payload,images=recording_snapshot(payload,images)
+        clock=(payload['carla_frame'],payload['sim_time'])
+        if self._last_clock and any(new<old for new,old in zip(clock,self._last_clock)):
+            raise ValueError('同一路线的carla_frame或sim_time不能回退；场景重置应新建路线')
+        self._last_clock=clock
         self.count += 1
-        item = dict(jsonable(payload), seq=self.count - 1, action_index=self.count,recorded_at=now(), dropped_before=self.dropped)
+        item = dict(payload, seq=self.count - 1, action_index=self.count,recorded_at=now(), dropped_before=self.dropped)
         try:
             self.queue.put_nowait((item, images or {}))
             return True
@@ -81,8 +131,8 @@ class RouteRecorder:
                                 break
                             from PIL import Image
                             image = Image.fromarray(rgb)
-                            from .presentation import is_bev
-                            bev = is_bev(sensor_id)
+                            from .simulator import is_bev, sensor_spec
+                            bev = is_bev(sensor_id,sensor_spec(self.meta,sensor_id))
                             limit = self.capture.get('bev_max_width', 1024) if bev else self.capture['max_camera_width']
                             quality = self.capture.get('bev_jpeg_quality', 95) if bev else self.capture['jpeg_quality']
                             image.thumbnail((int(limit), 1080))
@@ -151,3 +201,137 @@ def connect_route(path):
     conn = sqlite3.connect('file:' + str(path) + '?mode=ro', uri=True, timeout=2)
     conn.row_factory = sqlite3.Row
     return conn
+
+class EvaluationRecorder:
+    """在b2d-show.sh run环境内按episode/路线开始、记录、结束。"""
+    def __init__(self):
+        directory=os.environ.get('E2E_SHOW_RUN_DIR')
+        if not directory:raise RuntimeError('请通过 b2d-show.sh run -- 原命令 启动SDK进程')
+        self.run_dir=Path(directory).resolve()
+        self.run=json.loads((self.run_dir/'run.json').read_text());self.route=None
+    def start_route(self, metadata, map_data=None):
+        if self.route is not None:raise RuntimeError('先结束上一条路线')
+        self.route=RouteRecorder(self.run_dir,metadata,self.run['config']['capture'])
+        if map_data is not None:atomic_json(self.route.path/'map.json',map_data)
+        return self.route.route_id
+    def record(self, frame, images=None):
+        """frame包含真实frame/time/pose/control等；images为sensor_id→(frame,uint8 RGB HWC)。"""
+        if self.route is None:raise RuntimeError('先调用start_route')
+        if not isinstance(frame,dict):raise ValueError('frame必须为dict')
+        if frame.get('prediction') is not None:
+            from .sdk import prediction_snapshot
+            frame=dict(frame,prediction=prediction_snapshot(frame['prediction']))
+        # VL字段放frame.vl：instruction、question、answer、reasoning_nodes、action等。
+        return self.route.submit(frame,images)
+    def end_route(self,result):
+        if self.route:self.route.close(result);self.route=None
+    def close(self):
+        if self.route:self.route.close();self.route=None
+
+
+def read_json(path, default=None):
+    try:
+        return json.loads(Path(path).read_text())
+    except (OSError, ValueError):
+        return default
+
+
+def route_metadata(path):
+    '''worker级作废标记独立保存，避免记录线程写回时覆盖审计结论。'''
+    path=Path(path); meta=read_json(path/'route.json', {})
+    worker_id=meta.get('worker_id')
+    if worker_id:
+        worker_dir=path.parent.parent/'workers'/clean_id(worker_id)
+        worker=read_json(worker_dir/'worker.json',{})
+        # 硬退出不会执行recorder.close；由独立worker终态识别未正常封存的路线。
+        if meta.get('status') in ['starting','running'] and worker.get('status') in ['finished','error','interrupted']:
+            meta.update(status='interrupted',interrupted=True,
+                        interruption={'reason':'worker ended without normal route closure','exit_code':worker.get('exit_code')})
+        marker=worker_dir/'invalidated.json'
+        invalid=read_json(marker)
+        if invalid:
+            meta.update(invalidated=True, interrupted=True, status='invalid', invalid_reason=invalid.get('reason'))
+    for spec in meta.get('visualization_sensors',[]):
+        if spec.get('visualization_attributes',{}).get('enable_postprocess_effects')=='false':
+            meta['bev_quality_warning']='此尝试使用早期BEV曝光设置，画面可能偏暗，原始记录保留；新启动已改为保留曝光、仅去除模糊。'
+    return meta
+
+
+def completed_routes(run):
+    '''按逻辑路线名与repetition去重；同一路线的重试不能顶替其他计划路线。'''
+    result={}
+    for file in Path(run).glob('routes/*/result.json'):
+        meta=route_metadata(file.parent); record=read_json(file, {})
+        if meta.get('status')!='ended' or meta.get('interrupted') or meta.get('invalidated') or not record.get('official_result'):
+            continue
+        key=(meta.get('route_name') or str(meta.get('route_index',meta.get('route_id'))),meta.get('repetition',0))
+        if key not in result or str(meta.get('ended_at',''))>str(result[key].get('ended_at','')):
+            result[key]=meta
+    return result
+
+def run_info(path):
+    run = read_json(path / 'run.json')
+    if not run:
+        return None
+    state = read_json(path / 'process.json', {})
+    workers=task_workers(path)
+    alive = any(w['process_alive'] for w in workers) if workers else process_alive(state.get('pid', 0), state.get('start_ticks', ''))
+    run['process_alive'] = alive
+    if run['status'] in ['starting', 'running'] and not alive:
+        run['observed_state'] = '进程已离线 / 记录未正常封存'
+    else:
+        run['observed_state'] = run['status']
+    routes = [route_metadata(p.parent) for p in path.glob('routes/*/route.json')]
+    routes = [x for x in routes if x]
+    finished_routes = len(completed_routes(path))
+    expected = run.get('expected_routes')
+    task_complete = bool(expected and finished_routes >= expected)
+    if expected and not alive and finished_routes < expected:
+        run['observed_state'] = '等待剩余路线 / %s条已有官方结果，共计划%s条' % (finished_routes, expected)
+    elif task_complete and not alive:
+        run['observed_state']='finished'
+    run.update(route_count=len(routes), frames_written=sum(x.get('frames_written', 0) for x in routes),
+               finished_routes=finished_routes, task_complete=task_complete,
+               task_id=run.get('task_id',run['run_id']),worker_count=len(workers),active_workers=sum(w['process_alive'] for w in workers),
+               cache_expired_at=run.get('cache_expired_at'),
+               storage_bytes=storage_bytes(path))
+    # 返回页面需要的元信息，不把完整命令/潜在环境字段混入列表。
+    return {k: run.get(k) for k in ['run_id','task_id','display_name','dataset','expected_routes','finished_routes','task_complete','kind','worker_count','active_workers', 'label', 'model', 'created_at', 'ended_at', 'status', 'observed_state', 'process_alive', 'pinned', 'profile_name', 'profile', 'route_count', 'frames_written', 'storage_bytes', 'exit_code','cache_expired_at']}
+
+SIZE_CACHE={}
+def storage_bytes(path):
+    key=str(path);cached=SIZE_CACHE.get(key)
+    if cached and time.monotonic()-cached[0]<15:return cached[1]
+    size=sum(f.stat().st_size for f in path.rglob('*') if f.is_file() and not f.is_symlink())
+    SIZE_CACHE[key]=(time.monotonic(),size);return size
+
+def route_summary(path):
+    meta = route_metadata(path)
+    conn = connect_route(path)
+    if conn:
+        try:
+            row = conn.execute('SELECT count(*) n,min(seq) first,max(seq) last,min(sim_time) t0,max(sim_time) t1 FROM frames').fetchone()
+            meta.update(dict(row))
+        finally:
+            conn.close()
+    meta['result'] = read_json(path / 'result.json')
+    meta['total_actions']=max(meta.get('total_actions',0),meta.get('frames_seen',0),(meta.get('last') or 0)+1 if meta.get('n') else 0)
+    meta['export'] = export_status(path)
+    return meta
+
+
+def export_status(route):
+    from .common import PRESENTATION_VERSION
+    status = read_json(Path(route)/'video/export.json', {'status':'not_requested'})
+    if status.get('status')=='ready' and status.get('presentation_version') != PRESENTATION_VERSION:
+        return dict(status, status='stale', reason='BEV与地图标注已更新，请重新生成MP4')
+    return status
+
+
+def resource_usage(run_dir, limit=180, at=None):
+    '''监控代码集中在独立目录；记录模块按任务身份读取资源历史。'''
+    import importlib.util
+    path = HOME/'GPU-CPU-usage-record/monitor.py'
+    spec = importlib.util.spec_from_file_location('e2e_usage', path)
+    module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
+    return module.read_usage(run_dir, limit=limit, at=at)

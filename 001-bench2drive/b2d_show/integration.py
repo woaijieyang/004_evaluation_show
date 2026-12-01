@@ -14,7 +14,7 @@ import time
 
 from .common import HOME, atomic_json, jsonable, now
 from .storage import RouteRecorder
-from .presentation import is_bev
+from .simulator import is_bev
 
 STATE = {'recorder': None, 'packet': None, 'prediction': None, 'tick': None, 'last_image_time': -1e10,
          'route_count': 0, 'active': False, 'engine_groups': set(), 'warnings': set()}
@@ -52,33 +52,7 @@ def array(value):
         return None
     return value.copy().tolist()
 
-ADAPTER_HOOKS = []
-
-def latest_prediction(module, output, extractor=None, kind='prediction'):
-    '''由使用者的 adapter 提取公开输出；核心不认识或加载任何模型。'''
-    if not STATE['active'] or extractor is None:
-        return
-    from .sdk import publish_prediction
-    prediction = extractor(module, output)
-    if prediction is not None:
-        if kind == 'navigation':
-            STATE['tick'] = jsonable(prediction)
-        else:
-            publish_prediction(prediction)
-
-def load_adapter(path):
-    '''只有用户显式传入 --adapter 才加载此文件；不扫描模型目录或下载权重。'''
-    import importlib.util
-    path = Path(path).resolve()
-    spec = importlib.util.spec_from_file_location('e2e_user_adapter', str(path))
-    module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
-    hooks = getattr(module, 'HOOKS', [])
-    for hook in hooks:
-        if not all(isinstance(hook.get(k), str) for k in ['module', 'class', 'method']):
-            raise ValueError('adapter HOOKS需要module/class/method字符串')
-        if not callable(hook.get('extract')):
-            raise ValueError('adapter HOOKS.extract必须为函数')
-    ADAPTER_HOOKS.extend(hooks)
+from .sdk import ADAPTER_HOOKS, latest_prediction, load_adapter
 
 def patch(cls, method, factory):
     original = getattr(cls, method, None)
@@ -124,7 +98,7 @@ def attach_route(manager, scenario, agent):
     STATE['sensor_specs'] = {s['id']: s for s in specs}
     effective = STATE.get('bev_camera_specs', {})
     visual_specs=[effective.get(s['id'],s) for s in specs]
-    existing=next((s for s in specs if s['type']=='sensor.camera.rgb' and (is_bev(s['id']) or float(s.get('pitch',0))<=-60)),None)
+    existing=next((s for s in specs if s['type']=='sensor.camera.rgb' and is_bev(s['id'],s)),None)
     observer_config=RUN['config']['capture'].get('simulator_bev',{'enabled':True})
     source={'source':'not_recorded','reason':'observer disabled'}
     if existing:
@@ -193,7 +167,7 @@ def snapshot_control(agent, control, latency_ms):
         import numpy as np
         sensor_specs = STATE.get('sensor_specs', {})
         # 六路行车相机之后常常还有 BEV；优先保留它，避免相机数量上限截掉俯视图。
-        for sensor_id, spec in sorted(sensor_specs.items(), key=lambda item: not is_bev(item[0])):
+        for sensor_id, spec in sorted(sensor_specs.items(), key=lambda item: not is_bev(item[0],item[1])):
             if spec['type'] != 'sensor.camera.rgb' or sensor_id not in packet:
                 continue
             frame, pixels = packet[sensor_id]
@@ -201,7 +175,7 @@ def snapshot_control(agent, control, latency_ms):
                 continue
             # 官方CallBack的RGB camera输出为BGRA；只复制缩小后的原始像素快照。
             capture = RUN['config']['capture']
-            limit = capture.get('bev_max_width', 1024) if is_bev(sensor_id) else capture['max_camera_width']
+            limit = capture.get('bev_max_width', 1024) if is_bev(sensor_id,spec) else capture['max_camera_width']
             stride = max(1, int(math.ceil(pixels.shape[1] / limit)))
             rgb = pixels[::stride, ::stride, :3][:, :, ::-1].copy()
             images[sensor_id] = (int(frame), rgb)

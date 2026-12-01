@@ -8,10 +8,10 @@ import tempfile
 
 from .common import atomic_json, now, within
 from .storage import connect_route
-from .presentation import is_bev, bev_image, asset_overlay, bev_png
+from .simulator import is_bev, bev_image, asset_overlay, bev_png, sensor_spec, camera_description
 
 DEFAULT_VIDEO_LAYOUT={'main_sensor':'CAM_FRONT','bev_sensor':'bev','include_other_cameras':False,'include_world_map':False,'include_model_prediction':False,'include_controls':True}
-PRESENTATION_VERSION = 3
+from .common import PRESENTATION_VERSION
 
 
 def viewer_fingerprint():
@@ -19,7 +19,7 @@ def viewer_fingerprint():
     import hashlib
     from .common import HOME
     files = ['web/index.html','web/app.js','web/scene.js','web/style.css','GPU-CPU-usage-record/panel.js',
-             'GPU-CPU-usage-record/panel.css','b2d_show/presentation.py']
+             'GPU-CPU-usage-record/panel.css','b2d_show/simulator.py']
     return hashlib.sha256(b''.join((HOME/name).read_bytes() for name in files)).hexdigest()
 
 def archive_source_fingerprint(run_dir):
@@ -56,7 +56,8 @@ def export_video(route,layout=None):
         if not shutil.which('ffmpeg'):raise RuntimeError('ffmpeg不可用')
         conn=connect_route(route)
         rows=conn.execute('SELECT payload FROM frames ORDER BY seq').fetchall()
-        assets=[dict(x) for x in conn.execute('SELECT * FROM assets ORDER BY seq,id')];conn.close()
+        metadata=json.loads((route/'route.json').read_text())
+        assets=[dict(x,camera=camera_description(x['sensor_id'],sensor_spec(metadata,x['sensor_id']))) for x in conn.execute('SELECT * FROM assets ORDER BY seq,id')];conn.close()
         frames=[json.loads(r[0]) for r in rows]
         if not frames or not assets:raise ValueError('没有真实观测图像可导出')
         roads=json.loads((route/'map.json').read_text()) if (route/'map.json').exists() else {'roads':[],'reference_route':[]}
@@ -66,10 +67,13 @@ def export_video(route,layout=None):
         fps=10;start=frames[0]['sim_time'];duration=max(.1,frames[-1]['sim_time']-start)
         total=int(math.ceil(duration*fps))+1
         ff=subprocess.Popen(['ffmpeg','-nostdin','-hide_banner','-loglevel','error','-y','-f','rawvideo','-pix_fmt','rgb24','-s','1280x720','-r',str(fps),'-i','-','-an','-c:v','libx264','-threads','2','-preset','veryfast','-crf','22','-pix_fmt','yuv420p','-movflags','+faststart',str(tmp)],stdin=subprocess.PIPE,stderr=(output/'ffmpeg.log').open('wb'))
+        def scalar(value,digits=3,signed=False):
+            if type(value) not in [int,float] or not math.isfinite(value):return 'N/A'
+            return format(value,('+' if signed else '')+'.'+str(digits)+'f')
         def camera_panel(asset,w,h):
             image=Image.new('RGB',(w,h),'#102333')
             if asset:
-                source = bev_image(within(route, route/asset['path'], True), asset_overlay(route, asset)) if is_bev(asset['sensor_id']) else Image.open(within(route,route/asset['path'],True))
+                source = bev_image(within(route, route/asset['path'], True), asset_overlay(route, asset)) if asset['camera']['role']=='simulator_bev' else Image.open(within(route,route/asset['path'],True))
                 with source as original:
                     original=original.convert('RGB');original.thumbnail((w,h));image.paste(original,((w-original.width)//2,(h-original.height)//2))
             else:ImageDraw.Draw(image).text((15,20),'NO RECORDED BEV',font=font,fill='#a9c3d6')
@@ -104,7 +108,8 @@ def export_video(route,layout=None):
             d.rectangle((0,0,1280,70),fill='#102333');d.text((24,20),'E2E-AD / RECORDED EVALUATION',font=big,fill='white')
             d.text((800,25),'Frame %s  |  Sim %.2fs' % (frame.get('carla_frame'),frame['sim_time']-start),font=font,fill='#b8d7ea')
             import re
-            bev=current_assets.get(layout['bev_sensor']) or next((a for key,a in current_assets.items() if re.search(r'(^bev$|bird.?eye|top.?down)',key,re.I)),None)
+            preferred=current_assets.get(layout['bev_sensor'])
+            bev=preferred if preferred and preferred['camera']['role']=='simulator_bev' else next((a for a in current_assets.values() if a['camera']['role']=='simulator_bev'),None)
             main=current_assets.get(layout['main_sensor']) or next((a for a in current_assets.values() if a is not bev),None)
             panels=[('MAIN: '+str(main['sensor_id'] if main else 'missing'),'camera',main),('BEV: '+str(bev['sensor_id'] if bev else 'not recorded'),'camera',bev)]
             if layout['include_other_cameras']:panels.extend((a['sensor_id'],'camera',a) for a in current_assets.values() if a is not main and a is not bev)
@@ -117,7 +122,8 @@ def export_video(route,layout=None):
                 canvas.paste(image,(x,y+28));d.rectangle((x,y,x+pw,y+28),fill='#1d3649')
                 d.text((x+9,y+4),label+((' | sensor '+str(asset['sensor_frame'])) if asset else ''),font=font,fill='white')
             c=frame.get('control',{});d.rectangle((0,630,1280,720),fill='#102333')
-            values='Speed %.1f km/h   Steer %+.3f   Throttle %.3f   Brake %.3f' % (frame.get('speed_mps',0)*3.6,c.get('steer',0),c.get('throttle',0),c.get('brake',0))
+            speed=frame.get('speed_mps')
+            values='Speed %s km/h   Steer %s   Throttle %s   Brake %s' % (scalar(speed*3.6 if type(speed) in [int,float] else None,1),scalar(c.get('steer'),signed=True),scalar(c.get('throttle')),scalar(c.get('brake')))
             if layout['include_controls']:d.text((22,646),values,font=big,fill='white')
             d.text((22,686),'Action %s | Recorded observations only | %s' % (frame.get('action_index',frame['seq']+1),route.name),font=font,fill='#b8d7ea')
             ff.stdin.write(canvas.tobytes())
@@ -141,8 +147,8 @@ def export_task_archive(run_dir):
     import zipfile
     import os
     import hashlib
-    from .common import HOME
-    from .server import read_json,run_info,route_summary,resource_usage
+    from .common import HOME, normalize_retention
+    from .storage import read_json,run_info,route_summary,resource_usage
     run_dir=Path(run_dir).resolve();out=run_dir/'exports';out.mkdir(exist_ok=True)
     status={'status':'running','started_at':now(),'routes_written':0}
     atomic_json(out/'archive.json',status);partial=out/'task-replay.partial.zip'
@@ -158,7 +164,7 @@ def export_task_archive(run_dir):
             within(run_dir,source,True)
             for line in source.read_text().splitlines():
                 if line.strip():vl_events.append(json.loads(line))
-        manifest={'run':info,'routes_meta':summaries,'routes':{},'vl_events':vl_events,'resources':resource_usage(run_dir, limit=None),'policy':{'keep_latest_tasks':10,'ttl_hours':12},'offline':True}
+        manifest={'run':info,'routes_meta':summaries,'routes':{},'vl_events':vl_events,'resources':resource_usage(run_dir, limit=None),'policy':normalize_retention(read_json(run_dir/'run.json',{}).get('config',{}).get('retention',{})),'offline':True}
         with zipfile.ZipFile(partial,'w',compression=zipfile.ZIP_DEFLATED,compresslevel=3,allowZip64=True) as archive:
             index=(HOME/'web/index.html').read_text().replace('href="/style.css"','href="style.css"').replace('src="/app.js"','src="app.js"').replace('src="/scene.js"','src="scene.js"').replace('href="/"','href="index.html"')
             index=index.replace('href="/GPU-CPU-usage-record/', 'href="GPU-CPU-usage-record/').replace('src="/GPU-CPU-usage-record/', 'src="GPU-CPU-usage-record/')
@@ -181,8 +187,8 @@ def export_task_archive(run_dir):
                     path=within(route,route/asset['path'])
                     if path.is_file():
                         archive.write(path,'routes/'+route.name+'/'+asset['path'])
-                        displayed = dict(asset)
-                        if is_bev(asset['sensor_id']):
+                        displayed = dict(asset,camera=camera_description(asset['sensor_id'],sensor_spec(meta,asset['sensor_id'])))
+                        if displayed['camera']['role']=='simulator_bev':
                             displayed['raw_path'] = asset['path']
                             displayed['path'] = str(Path(asset['path']).with_suffix('.bev.png'))
                             archive.writestr('routes/'+route.name+'/'+displayed['path'], bev_png(route, asset))
