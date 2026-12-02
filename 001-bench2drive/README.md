@@ -158,6 +158,8 @@ SDK 的 `frame` 只接收最多2 MiB的有限JSON，不会代为展开Tensor或N
 
 **自定义视频布局：** 在中间相机栏先选主视角，再打开“导出视频”，主相机与模拟器BEV始终并列；可勾选其他相机、导航图、用户公开的模型预测以及控制数值，点击“按所选布局生成MP4”后下载。其他相机只来自本任务实际记录，缺失BEV如实提示，不生成替代观测。
 
+视频标题同时显示实际方向、原始sensor ID和源帧号，例如`FRONT / rgb_0 | sensor 246`；方向使用与页面相同的相机元数据，不靠ID猜测。缺少方向时标注`DIRECTION UNKNOWN`，未采集图像时显示缺失状态。
+
 配置默认值由 `video.main_sensor/bev_sensor`及`include_other_cameras/include_world_map/include_model_prediction/include_controls`提供。sensor字段填写实际ID，include字段必须为JSON布尔值，未知字段拒绝。布局只控制展示，不修改模型或测评；当前画面1280×720、10 fps，按记录的仿真时间保留完整路线。需要附加视图时会自动并列排版。ZIP包含所有已记录动作，按块延迟加载；原始资源采样也随包保存。
 
 ### 3.4 Benchmark接入

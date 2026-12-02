@@ -46,7 +46,8 @@ def viewer_fingerprint():
     files = ['web/index.html','web/app.js','web/scene.js','web/style.css','GPU-CPU-usage-record/panel.js',
              'GPU-CPU-usage-record/panel.css','b2d_show/simulator.py']
     files += [name for name in ['web/vl.js','web/vl.css'] if (HOME/name).is_file()]
-    return hashlib.sha256(b''.join(presentation_asset(name).read_bytes() for name in files)).hexdigest()
+    # 标注协议也属于包的身份；不能只因JS/CSS未改就复用旧展示元数据。
+    return hashlib.sha256(str(PRESENTATION_VERSION).encode()+b''.join(presentation_asset(name).read_bytes() for name in files)).hexdigest()
 
 def archive_source_fingerprint(run_dir):
     import hashlib
@@ -76,6 +77,15 @@ def normalize_video_layout(value=None):
         if key.endswith('_sensor') and (not isinstance(item,str) or not item.strip() or len(item)>80):raise ValueError(key+'必须是非空sensor ID字符串，最长80字符')
         result[key]=item
     return result
+
+
+def video_camera_label(asset):
+    '''用已核对的相机方向和原始ID标注视频，不根据模型名猜视角。'''
+    if asset is None:return 'not recorded'
+    direction=asset['camera']['direction'].replace('_',' ').upper()
+    if direction=='UNKNOWN':direction='DIRECTION UNKNOWN'
+    return direction+' / '+asset['sensor_id']
+
 
 def export_video(route,layout=None,limits=None):
     from PIL import Image, ImageDraw, ImageFont
@@ -117,7 +127,7 @@ def export_video(route,layout=None,limits=None):
                 source = bev_image(within(route, route/asset['path'], True), asset_overlay(route, asset)) if asset['camera']['role']=='simulator_bev' else Image.open(within(route,route/asset['path'],True))
                 with source as original:
                     original=original.convert('RGB');original.thumbnail((w,h));image.paste(original,((w-original.width)//2,(h-original.height)//2))
-            else:ImageDraw.Draw(image).text((15,20),'NO RECORDED BEV',font=font,fill='#a9c3d6')
+            else:ImageDraw.Draw(image).text((15,20),'NO RECORDED IMAGE',font=font,fill='#a9c3d6')
             return image
         def geometry_panel(w,h,frame,index,kind):
             image=Image.new('RGB',(w,h),'white');draw=ImageDraw.Draw(image)
@@ -153,8 +163,8 @@ def export_video(route,layout=None,limits=None):
             preferred=current_assets.get(layout['bev_sensor'])
             bev=preferred if preferred and preferred['camera']['role']=='simulator_bev' else next((a for a in current_assets.values() if a['camera']['role']=='simulator_bev'),None)
             main=current_assets.get(layout['main_sensor']) or next((a for a in current_assets.values() if a is not bev),None)
-            panels=[('MAIN: '+str(main['sensor_id'] if main else 'missing'),'camera',main),('BEV: '+str(bev['sensor_id'] if bev else 'not recorded'),'camera',bev)]
-            if layout['include_other_cameras']:panels.extend((a['sensor_id'],'camera',a) for a in current_assets.values() if a is not main and a is not bev)
+            panels=[('MAIN: '+video_camera_label(main),'camera',main),('BEV: '+video_camera_label(bev),'camera',bev)]
+            if layout['include_other_cameras']:panels.extend((video_camera_label(a),'camera',a) for a in current_assets.values() if a is not main and a is not bev)
             if layout['include_world_map']:panels.append(('REFERENCE + ACTUAL WORLD XY','map',None))
             if layout['include_model_prediction']:panels.append(('MODEL LOCAL XY','prediction',None))
             columns=2 if len(panels)<=4 else 3;rows=math.ceil(len(panels)/columns);pw=(1240-(columns-1)*12)//columns;ph=(530-(rows-1)*12)//rows

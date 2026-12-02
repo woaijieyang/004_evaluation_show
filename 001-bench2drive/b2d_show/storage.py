@@ -595,7 +595,7 @@ def export_status(route):
     from .common import PRESENTATION_VERSION
     status = read_json(Path(route)/'video/export.json', {'status':'not_requested'})
     if status.get('status')=='ready' and status.get('presentation_version') != PRESENTATION_VERSION:
-        return dict(status, status='stale', reason='BEV与地图标注已更新，请重新生成MP4')
+        return dict(status, status='stale', reason='展示与相机标注已更新，请重新生成MP4')
     return status
 
 

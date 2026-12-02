@@ -175,6 +175,27 @@ def test_camera_direction_uses_actual_extrinsics_before_sensor_name():
     assert camera_description('rgb_0',{})['direction']=='unknown'
 
 
+def test_exported_video_caption_explains_direction_for_nonsemantic_sensor_id(environment,monkeypatch):
+    from PIL import ImageDraw
+    from b2d_show.video import export_video
+    from b2d_show.common import create_run
+    run,_=create_run(environment,'test_sdk','video direction','fixture',[],kind='test')
+    specs=[{'id':'rgb_0','type':'sensor.camera.rgb','yaw':-90,'pitch':0}]
+    recorder=RouteRecorder(run,{'route_index':0,'sensors':specs},environment['capture'])
+    recorder.submit({'carla_frame':9,'sim_time':.4})
+    recorder.submit({'carla_frame':10,'sim_time':.5},{'rgb_0':(10,np.zeros((16,32,3),np.uint8))})
+    recorder.close({'official_result':{'status':'PROTOCOL_FIXTURE'}})
+    labels=[];draw_text=ImageDraw.ImageDraw.text
+    def observe_text(self,xy,text,*args,**kwargs):
+        labels.append(str(text))
+        return draw_text(self,xy,text,*args,**kwargs)
+    monkeypatch.setattr(ImageDraw.ImageDraw,'text',observe_text)
+    result=export_video(recorder.path,{'main_sensor':'rgb_0'})
+    assert result['status']=='ready',result
+    assert any('MAIN: LEFT / rgb_0' in label and 'sensor 10' in label for label in labels)
+    assert 'NO RECORDED IMAGE' in labels and 'NO RECORDED BEV' not in labels
+
+
 def test_task_catalog_does_not_scan_media_or_unmatched_route_trees(environment,monkeypatch):
     from b2d_show import storage
     from b2d_show.common import atomic_json
@@ -228,7 +249,7 @@ def test_public_prediction_reports_non_json_data_at_the_caller():
                             'unsupported':np.zeros((1,),dtype=np.float32)})
 
 
-def test_export_cache_uses_the_renderer_protocol_identity(tmp_path):
+def test_export_cache_uses_the_renderer_protocol_identity(tmp_path,monkeypatch):
     from b2d_show.common import atomic_json,PRESENTATION_VERSION
     from b2d_show.storage import export_status
     (tmp_path/'video').mkdir()
@@ -236,3 +257,7 @@ def test_export_cache_uses_the_renderer_protocol_identity(tmp_path):
     assert export_status(tmp_path)['status']=='stale'
     atomic_json(tmp_path/'video/export.json',{'status':'ready','presentation_version':PRESENTATION_VERSION})
     assert export_status(tmp_path)['status']=='ready'
+    from b2d_show import video
+    fingerprint=video.viewer_fingerprint()
+    monkeypatch.setattr(video,'PRESENTATION_VERSION',PRESENTATION_VERSION+1)
+    assert video.viewer_fingerprint()!=fingerprint,'协议变化也应使旧离线包失效'
