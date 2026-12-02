@@ -126,13 +126,28 @@ test('returning to the same task still rejects a previous request generation',()
 test('Perfect and Completed both count as completion; invalid attempts are excluded',()=>{
  const match=source.match(/function renderBenchmark\(data\)\{[\s\S]*?\n\}/);
  assert.ok(match);const nodes={};
- const route=(name,status,score,invalidated=false)=>({route_id:name,route_name:name,status:'ended',invalidated,result:{official_result:{status,scores:{score_composed:score,score_route:score,score_penalty:1}}}});
+ const route=(name,status,score,invalidated=false)=>({route_id:name,route_name:name,status:'ended',frames_written:10,invalidated,result:{official_result:{status,scores:{score_composed:score,score_route:score,score_penalty:1}}}});
  const context={Map,Number,String,$:id=>nodes[id]||(nodes[id]={}),value:(v,d)=>v.toFixed(d)};
  vm.createContext(context);vm.runInContext(match[0]+';this.render=renderBenchmark;',context);
  context.render({run:{expected_routes:3,kind:'evaluation'},routes:[route('a','Perfect',100),route('b','Completed',50),route('c','Failed - Agent got blocked',0),route('invalid','Perfect',100,true)]});
  assert.equal(nodes.benchmarkDone.textContent,'3 / 3');
  assert.match(nodes.benchmarkReceipt.textContent,/车辆完成路线 2 条/);
  assert.equal(nodes.benchmarkDs.textContent,'50.00');
+});
+
+test('benchmark rejects truncated, empty and failed recordings before deduplicating retries',()=>{
+ const match=source.match(/function renderBenchmark\(data\)\{[\s\S]*?\n\}/),nodes={};
+ const route=(name,score)=>({route_name:name,status:'ended',frames_written:10,result:{entry_status:'Finished',official_result:{status:'Completed',scores:{score_composed:score,score_route:100,score_penalty:1}}}});
+ const valid=route('same',80);valid.ended_at='2026-12-01';
+ const truncated=route('same',0);truncated.ended_at='2026-12-02';truncated.result.crash_message='TickRuntime';
+ const empty=route('empty',100);empty.frames_written=0;
+ const writer=route('writer',100);writer.writer_error='disk full';
+ const rejected=route('rejected',100);rejected.result.entry_status='Rejected';
+ const context={Map,Number,String,$:id=>nodes[id]||(nodes[id]={}),value:(v,d)=>v.toFixed(d)};
+ vm.createContext(context);vm.runInContext(match[0]+';this.render=renderBenchmark;',context);
+ context.render({run:{expected_routes:5},routes:[valid,truncated,empty,writer,rejected]});
+ assert.equal(nodes.benchmarkDone.textContent,'1 / 5');
+ assert.equal(nodes.benchmarkDs.textContent,'80.00');
 });
 
 test('playback follows elapsed time at every requested speed despite a slow render',async()=>{

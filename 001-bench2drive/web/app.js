@@ -431,7 +431,15 @@ $('taskSearch').oninput=()=>loadRuns().catch(e=>notice(e.message));$('taskKind')
 
 // 指标只来自官方 StatisticsManager，均值分母是已有官方结果的路线数量。
 function renderBenchmark(data){
- const unique=new Map();for(const r of [...data.routes].sort((a,b)=>String(a.ended_at||a.started_at).localeCompare(String(b.ended_at||b.started_at))))if(r.status==='ended'&&!r.interrupted&&!r.invalidated&&r.result?.official_result)unique.set(String(r.route_name??r.route_index??r.route_id)+'|'+(r.repetition??0),r.result.official_result);
+ const unique=new Map();
+ for(const r of [...data.routes].sort((a,b)=>String(a.ended_at||a.started_at).localeCompare(String(b.ended_at||b.started_at)))){
+  // 与后端 completed_routes 使用相同条件；先排除无效尝试，再选择同一路线的最新有效结果。
+  const record=r.result;
+  if(r.status!=='ended'||r.interrupted||r.invalidated||!record?.official_result)continue;
+  if(!r.frames_written||r.writer_error||record.crash_message)continue;
+  if(['Rejected','Crashed','Invalid','Skipped'].includes(record.entry_status))continue;
+  unique.set(String(r.route_name??r.route_index??r.route_id)+'|'+(r.repetition??0),record.official_result);
+ }
  const records=[...unique.values()].filter(r=>typeof r.status==='string'),scored=records.filter(r=>r.scores&&Number.isFinite(r.scores.score_composed));
  const expected=data.run?.expected_routes||data.routes.length,done=records.length;
  // 官方将到达终点分为Perfect与Completed；后者仍可能有违规，两者都属于路线完成。
