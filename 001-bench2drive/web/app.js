@@ -138,7 +138,13 @@ async function loadRoutes(){
  $('pinBtn').textContent=data.run?.pinned?'已保留本次任务':'保留本次任务';
  $('runStatus').textContent=({finished:'已结束',interrupted:'已中断',running:'运行中',starting:'初始化',error:'异常'})[data.run?.observed_state]||data.run?.observed_state||'记录状态未知';
  $('runStatus').dataset.state=data.run?.observed_state||'';$('taskIdentity').textContent=run;renderRoutes();
- if(!state.route&&data.routes.length){const active=data.routes.find(r=>r.status==='running')||data.routes[data.routes.length-1];await chooseRoute(active.route_id);}
+ if(!state.route&&data.routes.length){
+  // 优先正在执行的路线；已结束任务先展示有真实动作的记录，避免默认打开零帧失败尝试。
+  const active=(data.run?.process_alive&&data.routes.find(r=>['starting','running'].includes(r.status)))
+   ||data.routes.find(r=>!r.invalidated&&!r.writer_error&&Number(r.frames_written??r.n)>0)
+   ||data.routes[data.routes.length-1];
+  await chooseRoute(active.route_id);
+ }
  else if(state.route){const route=data.routes.find(r=>r.route_id===state.route);if(route){updateRouteInfo(route);if(state.live&&(!data.run?.process_alive||!['starting','running'].includes(route.status))){const next=data.routes.find(r=>r.status==='running');if(next&&next.route_id!==state.route&&data.run?.process_alive)await chooseRoute(next.route_id);else{setLive(false);if(state.frames.length){await showAction(1);startPlayback();}}}}}
  if(!data.routes.length){$('routeTitle').textContent=data.run?.label||'等待路线启动';$('routeSubtitle').textContent='当前任务尚无路线观测；进程状态与官方结果以本任务记录为准。';}
  refreshAuxiliary(run,state.generation);

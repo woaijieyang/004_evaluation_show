@@ -97,6 +97,15 @@ function routesHelper(context){
  vm.createContext(context);vm.runInContext(match[0]+';this.loadRoutes=loadRoutes;',context);
  return context.loadRoutes;
 }
+
+test('opening a finished task selects a recorded route before an empty interrupted attempt',async()=>{
+ const nodes={},selected=[],routes=[{route_id:'completed',frames_written:279,status:'ended'},{route_id:'empty',frames_written:0,status:'interrupted'}];
+ const state={run:'task',generation:1,route:null};
+ const context={state,api:async()=>({run:{process_alive:false},routes}),$:id=>nodes[id]||(nodes[id]={dataset:{}}),
+  bytes:()=>'',renderBenchmark:()=>{},renderRoutes:()=>{},chooseRoute:async id=>selected.push(id),
+  refreshAuxiliary:()=>{},refreshPendingMap:async()=>{},window:{}};
+ await routesHelper(context)();assert.deepEqual(selected,['completed']);
+});
 async function staleResourceCase(returnToSameTask){
  let resolveResource,resourceReady,selected=[],mutations=0;
  const ready=new Promise(r=>resourceReady=r),nodes={};
@@ -235,6 +244,28 @@ test('single-camera input is supported without inventing a missing BEV observati
  assert.equal(f.nodes.sensorSlider.disabled,true);assert.equal(f.nodes.sensorPosition.textContent,'1 / 1');
  assert.equal(f.nodes.bevImage.hidden,true);assert.equal(f.nodes.bevEmpty.hidden,false);
  assert.equal(f.nodes.heroImage.src,'asset/1');
+});
+
+test('seeking before the first BEV frame clears later-action provenance',async()=>{
+ const f=sceneFixture([{sensor_id:'bev',id:3,seq:277,width:1024,height:1024,sensor_frame:300}]);
+ f.state.frame.seq=278;await f.views.renderCameras(1);
+ assert.match(f.nodes.bevMeta.textContent,/278/);
+ f.state.frame={seq:0,display_images:[]};
+ f.state.bevStatus={source:'dedicated_simulator_observer'};
+ await f.views.renderCameras(1);
+ assert.equal(f.nodes.bevImage.hidden,true);
+ assert.equal(f.nodes.bevMeta.textContent,'当前动作之前没有已记录俯视帧');
+ assert.equal(f.nodes.bevFrame.title,f.nodes.bevFrame.textContent);
+});
+
+test('BEV decode timeout clears the previous frame provenance',async()=>{
+ const f=sceneFixture([{sensor_id:'bev',id:3,seq:0,width:100,height:100,sensor_frame:10}],true);
+ f.nodes.bevMeta={textContent:'观测来自动作 278'};
+ f.nodes.bevFrame={title:'old sensor frame'};
+ await f.views.renderCameras(1);
+ assert.equal(f.nodes.bevMeta.textContent,'当前俯视图未加载');
+ assert.equal(f.nodes.bevFrame.title,f.nodes.bevFrame.textContent);
+ assert.equal(f.nodes.bevImage.hidden,true);
 });
 
 test('a stalled image does not lock polling or leave an old image under a new camera label',async()=>{

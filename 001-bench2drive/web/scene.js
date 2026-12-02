@@ -31,8 +31,13 @@ async function renderCameras(generation){
   const view=viewImage('bev',assetUrl(bev,true));
   const loaded=await decodeImage(view);
   if(generation!==state.generation||displayedSeq!==state.frame?.seq)return;
-  if(!loaded){state.cameraRetry=true;$('bevImage').hidden=true;$('bevEmpty').hidden=false;$('bevFrame').textContent='模拟器俯视图加载失败，正在重试';}
-  if(generation===state.generation&&displayedSeq===state.frame?.seq&&view.naturalWidth){
+  if(!loaded){
+   state.cameraRetry=true;$('bevImage').hidden=true;$('bevEmpty').hidden=false;
+   $('bevFrame').textContent='模拟器俯视图加载失败，正在重试';
+   $('bevFrame').title=$('bevFrame').textContent;
+   $('bevMeta').textContent='当前俯视图未加载';
+  }
+  if(loaded&&generation===state.generation&&displayedSeq===state.frame?.seq&&view.naturalWidth){
    $('bevImage').src=view.src;$('bevImage').hidden=false;$('bevEmpty').hidden=true;
    $('bevFrame').textContent=bev.sensor_id+' · sensor frame '+bev.sensor_frame+' · '+bev.width+'×'+bev.height+' 源图 · 本车红框 GT';
    $('bevFrame').title=$('bevFrame').textContent;
@@ -42,6 +47,9 @@ async function renderCameras(generation){
   $('bevImage').hidden=true;$('bevEmpty').hidden=false;
   const status=state.bevStatus;
   $('bevFrame').textContent=status?.error?'模拟器俯视相机不可用：'+status.error:status?.source==='dedicated_simulator_observer'?'等待模拟器俯视相机首帧':'该记录尚无模拟器俯视RGB，历史未采集的画面不能回补';
+  // 回退到首帧之前时，同时清除后续动作的来源文字和悬浮提示。
+  $('bevFrame').title=$('bevFrame').textContent;
+  $('bevMeta').textContent='当前动作之前没有已记录俯视帧';
  }
  const slider=$('sensorSlider');slider.max=Math.max(1,images.length);slider.disabled=images.length<2;
  const select=$('sensorSelect');select.innerHTML=images.map(a=>'<option value="'+escapeLabel(a.sensor_id)+'" title="'+escapeLabel(JSON.stringify(state.sensorSpecs?.[a.sensor_id]||{}))+'">'+escapeLabel(cameraLabel(a))+'</option>').join('');select.disabled=images.length<2;
