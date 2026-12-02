@@ -21,7 +21,7 @@ python GPU-CPU-usage-record/monitor.py \
 | process_rss_mb | 本 worker 进程树 RSS 之和，MiB；共享页面可能重复计数 |
 | host_cpu_percent / host_memory_used_mb | 整台服务器，包含其他任务 |
 | device_util_percent / device_memory_used_mb | 整张 GPU，包含其他用户；不能当成本模型的独占占用 |
-| owned_memory_mb / owned_processes | 属于当前 worker 进程树的 GPU 进程和显存 |
+| owned_memory_mb / owned_processes | 属于当前 worker 进程树的 GPU 进程和显存；任一自有进程的显存为N/A时合计为null，页面显示“未记录”；没有自有GPU进程时为0 |
 
 采样间隔默认 2 秒；第一次 CPU 样本没有前一时刻，CPU 利用率不代表稳定负载。
 GPU 工具缺失或超时会记录 `gpu_error`，CPU/RAM 记录继续，不影响测评进程。

@@ -53,7 +53,9 @@ def parse_gpu(xml, owned_pids):
                        'device_memory_total_mb': number(gpu.findtext('fb_memory_usage/total')),
                        'device_memory_free_mb': number(gpu.findtext('fb_memory_usage/free')),
                        'device_memory_reserved_mb': number(gpu.findtext('fb_memory_usage/reserved')),
-                       'owned_memory_mb': sum(p['memory_mb'] or 0 for p in processes),
+                       # 任一自有进程的显存未知，合计也必须未知；空进程集合才是真实的0。
+                       'owned_memory_mb': (sum(p['memory_mb'] for p in processes)
+                                           if all(p['memory_mb'] is not None for p in processes) else None),
                        'owned_processes': processes})
     return result
 

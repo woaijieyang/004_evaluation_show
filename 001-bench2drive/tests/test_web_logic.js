@@ -317,3 +317,19 @@ test('empty resource data clears GPU choices and provenance from the previous ta
  context.window.UsagePanel.render(null,null,'new_task');
  assert.equal(node('usageGpu').value,'');assert.equal(node('usageSummary').title,'');
 });
+
+test('resource panel selects an owned GPU with unknown memory and never labels N/A as zero',()=>{
+ const nodes={},node=id=>nodes[id]||(nodes[id]={dataset:{},value:'',hidden:false,
+  replaceChildren(...options){this.value=options[0]?.value??'';},getBoundingClientRect(){return {width:0,height:0};}});
+ const context={window:{},document:{getElementById:node},Option:class{constructor(text,value){this.text=text;this.value=String(value);}}};
+ vm.createContext(context);vm.runInContext(fs.readFileSync(path.join(__dirname,'../GPU-CPU-usage-record/panel.js'),'utf8'),context);
+ const sample={recorded_at:'2026-12-03T00:00:00Z',process_cpu_percent:0,process_rss_mb:0,
+  host_cpu_percent:0,host_memory_used_mb:0,host_memory_total_mb:1000,processes:[],gpus:[
+   {index:0,owned_memory_mb:0,owned_processes:[]},
+   {index:2,owned_memory_mb:null,owned_processes:[{pid:123,memory_mb:null}],device_memory_used_mb:null,device_memory_total_mb:null}]};
+ context.window.UsagePanel.render({workers:[{worker_id:'own',samples:[sample],latest:sample}]},null,'task');
+ assert.equal(node('usageGpu').value,'2');
+ assert.equal(node('usageGpuMemory').textContent,'未记录');
+ assert.match(node('usageSummary').textContent,/未记录/);
+ assert.doesNotMatch(node('usageGpuNote').textContent,/0\.0/);
+});

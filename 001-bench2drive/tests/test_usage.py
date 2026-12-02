@@ -44,6 +44,18 @@ def test_capacity_admission_rejects_low_unknown_and_already_occupied_cards(monke
     assert cards[0]['free_mib'] == 42000
 
 
+def test_owned_gpu_memory_is_unknown_when_one_owned_process_reports_na():
+    m=module()
+    xml='''<nvidia_smi_log><gpu><minor_number>2</minor_number><processes>
+    <process_info><pid>123</pid><used_memory>N/A</used_memory></process_info>
+    <process_info><pid>456</pid><used_memory>400 MiB</used_memory></process_info>
+    </processes></gpu></nvidia_smi_log>'''
+    result=m.parse_gpu(xml,{123,456})[0]
+    assert result['owned_processes'][0]['memory_mb'] is None
+    assert result['owned_memory_mb'] is None
+    assert m.parse_gpu(xml,set())[0]['owned_memory_mb']==0
+
+
 def test_real_process_cpu_and_memory_can_be_sampled():
     m = module(); sampler = m.Sampler(os.getpid())
     sampler.sample(include_gpu=False)
