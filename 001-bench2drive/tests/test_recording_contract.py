@@ -133,6 +133,39 @@ def test_camera_direction_uses_actual_extrinsics_before_sensor_name():
     assert camera_description('rgb_0',{})['direction']=='unknown'
 
 
+def test_task_catalog_does_not_scan_media_or_unmatched_route_trees(environment,monkeypatch):
+    from b2d_show import storage
+    from b2d_show.common import atomic_json
+    from b2d_show.server import ShowServer
+    route=environment['storage_root']
+    from pathlib import Path
+    root=Path(route)
+    for name,model in [('run_a','Wanted'),('run_b','Other')]:
+        file=root/name/'run.json'
+        data=json.loads(file.read_text());data.update(model=model,kind='test')
+        atomic_json(file,data)
+    ignored=root/'run_b/routes/ignored/route.json'
+    ignored.parent.mkdir(parents=True)
+    atomic_json(ignored,{'route_id':'ignored','status':'starting','frames_written':0})
+    def forbidden(path):
+        raise AssertionError('目录加载不能递归扫描每个任务的媒体')
+    monkeypatch.setattr(storage,'storage_bytes',forbidden)
+    original=storage.route_metadata
+    def metadata(path):
+        assert 'run_b' not in str(path),'搜索未命中的任务不能展开路线'
+        return original(path)
+    monkeypatch.setattr(storage,'route_metadata',metadata)
+    server=ShowServer(environment)
+    thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
+    try:
+        url='http://127.0.0.1:'+str(server.server_address[1])+'/api/runs?q=Wanted&kind=test'
+        with urllib.request.urlopen(url) as response:data=json.load(response)
+        assert [item['run_id'] for item in data['runs']]==['run_a']
+        assert data['runs'][0]['storage_bytes'] is None,'未统计不能冒充0字节'
+    finally:
+        server.shutdown();server.server_close();server.exports.shutdown();thread.join()
+
+
 def test_public_vl_message_owns_its_data_and_reports_unknown_fields(monkeypatch):
     from b2d_show.sdk import publish_vl
     from b2d_show import integration

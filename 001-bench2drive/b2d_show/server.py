@@ -110,12 +110,18 @@ class Handler(BaseHTTPRequestHandler):
         if path == '/api/health':
             return self.respond({'service': 'E2E-AD-show', 'schema_version': 1, 'root': str(self.server.root), 'poll_ms':self.server.config['service'].get('poll_ms',1000),'at': now()})
         if path == '/api/runs':
-            runs = [run_info(p.parent) for p in sorted(self.server.root.glob('*/run.json'), reverse=True)]
-            runs = [r for r in runs if r]
             terms = query.get('q', [''])[0].casefold().split()
             kind = query.get('kind', [''])[0]
-            runs = [r for r in runs if (not kind or r.get('kind') == kind) and
-                    all(term in json.dumps([r.get(k) for k in ['run_id','label','model','dataset','expected_routes','kind']], ensure_ascii=False).casefold() for term in terms)]
+            runs=[]
+            for file in sorted(self.server.root.glob('*/run.json'),reverse=True):
+                meta=read_json(file)
+                if not meta or (kind and meta.get('kind')!=kind):continue
+                searchable=json.dumps([meta.get(k) for k in ['run_id','label','model','dataset','expected_routes','kind']],ensure_ascii=False).casefold()
+                if not all(term in searchable for term in terms):continue
+                # 先搜索身份，再读命中任务的路线摘要；目录不递归扫描所有RGB/native媒体。
+                # 精确容量仍由所选任务的/routes返回，不能把未统计伪装成0字节。
+                info=run_info(file.parent,include_storage=False)
+                if info:runs.append(info)
             return self.respond({'runs': runs, 'retention': self.server.config['retention']})
         if path=='/api/policy':return self.respond(self.server.config['retention'])
         if path=='/api/video-layout':

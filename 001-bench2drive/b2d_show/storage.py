@@ -475,7 +475,8 @@ def completed_routes(run):
             result[key]=meta
     return result
 
-def run_info(path):
+def run_info(path, include_storage=True):
+    '''读取任务与终态摘要；目录查询可跳过媒体容量遍历，未统计值明确返回None。'''
     run = read_json(path / 'run.json')
     if not run:
         return None
@@ -500,7 +501,7 @@ def run_info(path):
                finished_routes=finished_routes, task_complete=task_complete,
                task_id=run.get('task_id',run['run_id']),worker_count=len(workers),active_workers=sum(w['process_alive'] for w in workers),
                cache_expired_at=run.get('cache_expired_at'),
-               storage_bytes=storage_bytes(path))
+               storage_bytes=storage_bytes(path) if include_storage else None)
     # 返回页面需要的元信息，不把完整命令/潜在环境字段混入列表。
     return {k: run.get(k) for k in ['run_id','task_id','display_name','dataset','expected_routes','finished_routes','task_complete','kind','worker_count','active_workers', 'label', 'model', 'created_at', 'ended_at', 'status', 'observed_state', 'process_alive', 'pinned', 'profile_name', 'profile', 'route_count', 'frames_written', 'storage_bytes', 'exit_code','cache_expired_at']}
 
