@@ -129,14 +129,20 @@ E2E-AD-show/
 ├── README.md                 # 通用用户手册：从启动到观看、回放与保存
 ├── launchers/template/       # 5880实际服务器入口、两种本机模板与短说明
 ├── docs/manual-access.md     # 首次安装与手动访问，日常使用不必阅读
-└── 001-bench2drive/
-    ├── README.md             # B2D专属用法、配置示例、模块职责与排错
-    ├── b2d-show.sh           # 公开命令入口
-    ├── b2d_show/             # 接入、独立模拟器观测、记录、服务和导出
-    ├── web/                  # 三栏画面、动作时间轴与检查器
-    ├── GPU-CPU-usage-record/ # 独立资源采样模块
-    ├── config/example.json  # 服务端配置模板
-    └── docs/                 # 接入契约、架构数据流及归档证据
+├── 001-bench2drive/           # 公共记录与 B2D 接入；002 直接复用此核心
+│   ├── README.md             # B2D专属用法、配置示例、模块职责与排错
+│   ├── b2d-show.sh           # 公开命令入口
+│   ├── b2d_show/             # 接入、独立模拟器观测、记录、服务和导出
+│   ├── web/                 # 三栏画面、动作时间轴与检查器
+│   ├── GPU-CPU-usage-record/ # 独立资源采样模块
+│   ├── config/example.json  # 服务端配置模板
+│   └── docs/                 # 接入契约、架构数据流及归档证据
+└── 002-bench2drive-VL/        # B2D-VL 生命周期与问答展示，独立端口和任务目录
+    ├── README.md             # VL 使用手册、官方命令、公开输出与配置责任
+    ├── b2dvl-show.sh          # VL 公开命令入口；复用 001 的 CLI / SDK
+    ├── b2dvl_adapter.py       # 观察官方问答链、参考节点和真实回答
+    ├── config/example.json   # VL 框架 profile 与服务、采集、保留策略
+    └── web/                  # VL 页面与问答组件；复用公共回放、图像和导出
 ```
 
 [模块职责与配置](001-bench2drive/README.md) · [显示协议](001-bench2drive/docs/架构与数据流.md) · [数据流与验证](001-bench2drive/docs/架构与数据流.md#5-验证入口)

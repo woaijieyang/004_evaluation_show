@@ -124,6 +124,15 @@ def test_data_modules_do_not_import_the_http_server():
         assert not any(isinstance(node,ast.ImportFrom) and node.module=='server' for node in ast.walk(tree)),module.__name__
 
 
+def test_camera_direction_uses_actual_extrinsics_before_sensor_name():
+    from b2d_show.simulator import camera_description
+    actual=camera_description('CAM_FRONT',{'yaw':-90,'pitch':0})
+    assert actual['direction']=='left','方向应依据真实外参，不应被具有误导性的ID覆盖'
+    assert actual['label']=='LEFT / 左视 · CAM_FRONT','保留原始ID，便于核对调用方配置'
+    assert camera_description('CAM_BACK_LEFT',{})['direction']=='rear_left'
+    assert camera_description('rgb_0',{})['direction']=='unknown'
+
+
 def test_public_vl_message_owns_its_data_and_reports_unknown_fields(monkeypatch):
     from b2d_show.sdk import publish_vl
     from b2d_show import integration

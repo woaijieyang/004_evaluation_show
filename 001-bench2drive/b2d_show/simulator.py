@@ -108,7 +108,9 @@ def camera_description(sensor_id,spec=None):
     configured=re.sub(r'^CAM_?','',sensor_id.upper()).replace('BACK','REAR').replace('_',' ')
     try:yaw=float(spec['yaw'])
     except (KeyError,TypeError,ValueError):yaw=None
-    direction=configured if configured in chinese else names[round((yaw%360)/45)%8] if yaw is not None and math.isfinite(yaw) else None
+    # 有效外参表示真实安装朝向；ID仍原样显示，但不能覆盖相机实际朝向。
+    # 缺失外参时才按常见ID识别，无法识别则明确标为unknown。
+    direction=names[round((yaw%360)/45)%8] if yaw is not None and math.isfinite(yaw) else configured if configured in chinese else None
     label=(direction+' / '+chinese[direction]+' · '+sensor_id) if direction in chinese else sensor_id+' · 方向未标注'
     return {'role':'agent_camera','direction':direction.lower().replace(' ','_') if direction else 'unknown','label':label}
 
