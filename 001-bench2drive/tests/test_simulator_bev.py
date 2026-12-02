@@ -5,6 +5,44 @@ import numpy as np
 import pytest
 
 
+def test_owned_observer_closes_before_framework_sweeps_sensors(monkeypatch,tmp_path):
+    from b2d_show import integration
+    events=[]
+    observer=SimpleNamespace(alive=True)
+    def close():
+        events.append('observer.close');observer.alive=False
+    observer.close=close
+    monkeypatch.setattr(integration,'STATE',{'simulator_bev_observer':observer,'warnings':set()})
+    monkeypatch.setattr(integration,'RUN',{'run_dir':str(tmp_path)})
+    class Framework:
+        def _cleanup(self):
+            events.append('framework.cleanup')
+            if observer.alive:events.append('framework.destroyed_observer')
+            return 'original result'
+    integration.patch_evaluator(Framework)
+    assert Framework()._cleanup()=='original result'
+    assert events==['observer.close','framework.cleanup']
+    assert integration.STATE.get('simulator_bev_observer') is None
+    Framework()._cleanup()
+    assert events.count('observer.close')==1,'多处cleanup不能重复释放本工具相机'
+
+
+def test_observer_cleanup_error_does_not_hide_framework_cleanup_error(monkeypatch,tmp_path):
+    from b2d_show import integration
+    events=[]
+    def close():
+        events.append('observer.close');raise RuntimeError('observer failure')
+    monkeypatch.setattr(integration,'STATE',{'simulator_bev_observer':SimpleNamespace(close=close),'warnings':set()})
+    monkeypatch.setattr(integration,'RUN',{'run_dir':str(tmp_path)})
+    class Framework:
+        def _cleanup(self):
+            events.append('framework.cleanup');raise RuntimeError('framework failure')
+    integration.patch_evaluator(Framework)
+    with pytest.raises(RuntimeError,match='framework failure'):Framework()._cleanup()
+    assert events==['observer.close','framework.cleanup']
+    assert any('observer failure' in message for message in integration.STATE['warnings'])
+
+
 @pytest.mark.parametrize('key,value',[('width',50000),('height',True),('image_hz',0),('height_m',float('nan')),('fov',180)])
 def test_observer_invalid_configuration_fails_before_accessing_world(monkeypatch,key,value):
     from b2d_show.simulator import SimulatorBEV

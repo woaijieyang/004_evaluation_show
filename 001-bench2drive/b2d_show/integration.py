@@ -305,6 +305,22 @@ def wrap_load(original):
         return result
     return wrapped
 
+def close_owned_observer():
+    '''先取走引用再关闭本工具相机；多个路线清理入口共用，避免重复释放。'''
+    observer=STATE.pop('simulator_bev_observer',None)
+    if observer is not None:observe(observer.close)
+
+
+def wrap_evaluator_cleanup(original):
+    '''原框架可能清扫全部sensor；在它清理world/ego前先释放本工具相机。'''
+    @functools.wraps(original)
+    def wrapped(self,*args,**kwargs):
+        close_owned_observer()
+        # 原框架错误仍原样传播，不能用观测清理掩盖benchmark失败。
+        return original(self,*args,**kwargs)
+    return wrapped
+
+
 def wrap_scenario(original):
     @functools.wraps(original)
     def wrapped(self, args, config, *rest, **kwargs):
@@ -318,8 +334,7 @@ def wrap_scenario(original):
         try:
             return original(self, args, config, *rest, **kwargs)
         finally:
-            observer=STATE.pop('simulator_bev_observer',None)
-            if observer is not None:observe(observer.close)
+            close_owned_observer()
             recorder.close(STATE.pop('official_result', None))
             STATE.update(recorder=None, ego=None, packet=None, prediction=None,vl=None,last_vl_ref=None)
     return wrapped
@@ -339,6 +354,7 @@ def patch_evaluator(cls):
     patch(cls, '_load_and_run_scenario', wrap_scenario)
     patch(cls, '_register_statistics', wrap_statistics)
     patch(cls, '_setup_simulation', lambda original: setup_wrapper(original))
+    patch(cls, '_cleanup', wrap_evaluator_cleanup)
     atomic_json(Path(RUN['run_dir']) / ('integration_' + str(os.getpid()) + '.json'), {'status': 'evaluator_patched', 'at': now(), 'source': inspect.getfile(cls)})
 
 def reserve_simulator_ports(ports):
