@@ -234,6 +234,9 @@ def export_task_archive(run_dir,limits=None):
         if info['process_alive']:raise RuntimeError('整次任务仍在运行，不能封存离线包')
         if info.get('expected_routes') and not info.get('task_complete'):
             raise RuntimeError('整次任务尚未完成：%s/%s条已有官方结果' % (info.get('finished_routes',0),info['expected_routes']))
+        # 先固定本次读取的身份，不能在封装结束后才给旧内容贴上新版本标记。
+        fingerprint=viewer_fingerprint()
+        data_fingerprint=archive_source_fingerprint(run_dir)
         routes=[p.parent for p in sorted(run_dir.glob('routes/*/route.json'))]
         summaries=[route_summary(p) for p in routes]
         from .storage import language_events
@@ -323,9 +326,10 @@ def export_task_archive(run_dir,limits=None):
         with zipfile.ZipFile(partial) as archive:
             failure=archive.testzip()
             if failure:raise RuntimeError('ZIP校验失败：'+failure)
+        if fingerprint!=viewer_fingerprint() or data_fingerprint!=archive_source_fingerprint(run_dir):
+            raise RuntimeError('导出期间页面或任务数据发生变化，请在更新完成后重新导出；原始记录保留')
         partial.replace(out/'task-replay.zip')
-        fingerprint=viewer_fingerprint()
-        status.update(status='ready',ended_at=now(),bytes=(out/'task-replay.zip').stat().st_size,download_name=run_dir.name+'_replay.zip',viewer_fingerprint=fingerprint,task_data_fingerprint=archive_source_fingerprint(run_dir))
+        status.update(status='ready',ended_at=now(),bytes=(out/'task-replay.zip').stat().st_size,download_name=run_dir.name+'_replay.zip',viewer_fingerprint=fingerprint,task_data_fingerprint=data_fingerprint)
     except Exception as exc:
         if partial.exists():partial.unlink()
         status.update(status='error',ended_at=now(),error=type(exc).__name__+': '+str(exc))

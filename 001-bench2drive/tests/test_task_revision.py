@@ -64,6 +64,30 @@ def test_offline_package_contains_complete_task_and_local_viewer(environment):
         assert 'window.E2E_OFFLINE' in archive.read('task-data.js').decode()
         assert b'file://' in archive.read('OFFLINE_README.txt')
 
+
+@pytest.mark.parametrize('identity',['viewer_fingerprint','archive_source_fingerprint'])
+def test_archive_rejects_sources_changed_during_export(environment,monkeypatch,identity):
+    import zipfile
+    from b2d_show import video
+    route=record(environment)
+    changed=False
+    original=zipfile.ZipFile.writestr
+
+    def write_and_change(archive,name,*args,**kwargs):
+        nonlocal changed
+        result=original(archive,name,*args,**kwargs)
+        if name=='task-data.js':changed=True
+        return result
+
+    monkeypatch.setattr(video,identity,lambda *args:'after' if changed else 'before')
+    monkeypatch.setattr(zipfile.ZipFile,'writestr',write_and_change)
+    result=video.export_task_archive(route.run_dir)
+    assert result['status']=='error'
+    assert '导出期间' in result['error']
+    assert not (route.run_dir/'exports/task-replay.zip').exists()
+    assert not (route.run_dir/'exports/task-replay.partial.zip').exists()
+    assert (route.path/'frames.sqlite3').is_file()
+
 def test_mp4_default_and_optional_parallel_layout(environment):
     from b2d_show.video import export_video
     route=record(environment)
