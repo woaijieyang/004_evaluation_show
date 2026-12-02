@@ -196,6 +196,35 @@ def test_exported_video_caption_explains_direction_for_nonsemantic_sensor_id(env
     assert 'NO RECORDED IMAGE' in labels and 'NO RECORDED BEV' not in labels
 
 
+def test_multicamera_video_headers_fit_panel_and_keep_source_frame(environment,monkeypatch):
+    from PIL import ImageDraw
+    from b2d_show.video import export_video
+    from b2d_show.common import create_run
+    run,_=create_run(environment,'test_sdk','video header fit','fixture',[],kind='test')
+    ids=['front_'+('camera_segment_'*4)]+['camera_'+str(i) for i in range(4)]
+    specs=[{'id':name,'type':'sensor.camera.rgb','yaw':0,'pitch':0} for name in ids]
+    recorder=RouteRecorder(run,{'route_index':0,'sensors':specs},environment['capture'])
+    pixels=np.zeros((16,32,3),np.uint8)
+    recorder.submit({'carla_frame':10,'sim_time':.5},{name:(10,pixels) for name in ids})
+    recorder.close({'official_result':{'status':'PROTOCOL_FIXTURE'}})
+    boxes=[];captions=[];rectangle=ImageDraw.ImageDraw.rectangle;text=ImageDraw.ImageDraw.text
+    def observe_box(self,xy,*args,**kwargs):
+        if kwargs.get('fill')=='#1d3649':boxes.append(tuple(xy))
+        return rectangle(self,xy,*args,**kwargs)
+    def observe_text(self,xy,value,*args,**kwargs):
+        if ' | sensor ' in str(value):captions.append((self.textbbox(xy,str(value),font=kwargs['font']),str(value),kwargs['font'].size))
+        return text(self,xy,value,*args,**kwargs)
+    monkeypatch.setattr(ImageDraw.ImageDraw,'rectangle',observe_box)
+    monkeypatch.setattr(ImageDraw.ImageDraw,'text',observe_text)
+    result=export_video(recorder.path,{'main_sensor':ids[0],'include_other_cameras':True})
+    assert result['status']=='ready',result
+    assert captions
+    for bounds,label,size in captions:
+        panel=next(box for box in boxes if box[0]<=bounds[0]<box[2] and box[1]<=bounds[1]<box[3])
+        assert bounds[2]<=panel[2]-5,'标题不能越过本面板右边界'
+        assert size>=14 and label.endswith(' | sensor 10')
+
+
 def test_task_catalog_does_not_scan_media_or_unmatched_route_trees(environment,monkeypatch):
     from b2d_show import storage
     from b2d_show.common import atomic_json

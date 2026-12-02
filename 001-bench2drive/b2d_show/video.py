@@ -88,6 +88,22 @@ def video_camera_label(asset):
     return direction+' / '+asset['sensor_id']
 
 
+def fitted_panel_caption(draw,label,suffix,fonts,width):
+    '''标题限制在本面板内；字号不低于提供的最小字号，源帧后缀始终保留。'''
+    def fits(text,font):
+        box=draw.textbbox((0,0),text,font=font)
+        return box[2]-box[0]<=width
+    for font in fonts:
+        if fits(label+suffix,font):return label+suffix,font
+    # 极长ID只省略尾部，不裁掉源frame；二分避免逐字符反复测量。
+    font=fonts[-1];low=0;high=len(label)
+    while low<high:
+        middle=(low+high+1)//2
+        if fits(label[:middle]+'…'+suffix,font):low=middle
+        else:high=middle-1
+    return label[:low]+'…'+suffix,font
+
+
 def export_video(route,layout=None,limits=None):
     from PIL import Image, ImageDraw, ImageFont
     route=Path(route).resolve(); output=route/'video';output.mkdir(exist_ok=True)
@@ -115,6 +131,7 @@ def export_video(route,layout=None,limits=None):
         fontfile=next((p for p in [Path('/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf'),Path('/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf')] if p.exists()),None)
         font=ImageFont.truetype(str(fontfile),17) if fontfile else ImageFont.load_default()
         big=ImageFont.truetype(str(fontfile),25) if fontfile else font
+        caption_fonts=[font]+[ImageFont.truetype(str(fontfile),size) for size in [16,15,14]] if fontfile else [font]
         fps=10;start=frame['sim_time'];duration=max(.1,last[0]-start)
         total=int(math.ceil(duration*fps))+1
         error_log=(output/'ffmpeg.log').open('wb')
@@ -173,7 +190,9 @@ def export_video(route,layout=None,limits=None):
                 x=20+(j%columns)*(pw+12);y=86+(j//columns)*(ph+12)
                 image=camera_panel(asset,pw,ph-28) if kind=='camera' else geometry_panel(pw,ph-28,frame,idx,kind)
                 canvas.paste(image,(x,y+28));d.rectangle((x,y,x+pw,y+28),fill='#1d3649')
-                d.text((x+9,y+4),label+((' | sensor '+str(asset['sensor_frame'])) if asset else ''),font=font,fill='white')
+                suffix=(' | sensor '+str(asset['sensor_frame'])) if asset else ''
+                title,title_font=fitted_panel_caption(d,label,suffix,caption_fonts,pw-18)
+                d.text((x+9,y+4),title,font=title_font,fill='white')
             c=frame.get('control',{});d.rectangle((0,630,1280,720),fill='#102333')
             speed=frame.get('speed_mps')
             values='Speed %s km/h   Steer %s   Throttle %s   Brake %s' % (scalar(speed*3.6 if type(speed) in [int,float] else None,1),scalar(c.get('steer'),signed=True),scalar(c.get('throttle')),scalar(c.get('brake')))

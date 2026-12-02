@@ -11,7 +11,7 @@ import uuid
 from contextlib import contextmanager
 
 # 展示产物协议标识，供记录读取与导出共用。
-PRESENTATION_VERSION = 5
+PRESENTATION_VERSION = 6
 CORE_HOME = Path(__file__).resolve().parent.parent
 # 各框架有独立配置、状态和页面；记录/导出代码共享，不复制两份实现。
 HOME = Path(os.environ.get('E2E_SHOW_HOME', str(CORE_HOME))).resolve()
