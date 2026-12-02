@@ -476,7 +476,20 @@ def install_process_guard():
                     extras.append('-graphicsadapter='+worker_gpu)
                 user_dir = Path(RUN['run_dir']) / 'engine_cache' / str(os.getpid()); user_dir.mkdir(parents=True, exist_ok=True)
                 extras.append('-UserDir=' + str(user_dir))
-                args += ' ' + ' '.join(shlex.quote(x) for x in extras)
+                if worker_gpu is not None:
+                    # Unreal不应收到相互冲突的重复GPU选项；不能靠“最后追加”保证覆盖。
+                    # 只重写引擎命令，evaluator/model的CUDA_VISIBLE_DEVICES保持调用方原值。
+                    tokens=shlex.split(args)+extras;filtered=[];index=0
+                    while index<len(tokens):
+                        token=tokens[index];lower=token.lower()
+                        if lower=='-graphicsadapter':index+=2;continue
+                        if lower.startswith(('-graphicsadapter=','-graphicsadapter ')):
+                            index+=1;continue
+                        filtered.append(token);index+=1
+                    filtered.append('-graphicsadapter='+worker_gpu)
+                    args=' '.join(shlex.quote(x) for x in filtered)
+                else:
+                    args += ' ' + ' '.join(shlex.quote(x) for x in extras)
                 super().__init__(args, *positional, **kwargs)
                 STATE['engine_groups'].add(self.pid)
                 def record_owned_engine():
