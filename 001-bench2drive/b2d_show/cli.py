@@ -15,7 +15,7 @@ import time
 import urllib.request
 import uuid
 
-from .common import HOME, atomic_json, clean_id, create_run, git_head, load_config, now, process_alive, within, metadata_lock, task_workers, normalize_retention
+from .common import HOME, CORE_HOME, atomic_json, clean_id, create_run, git_head, load_config, now, process_alive, within, metadata_lock, task_workers, normalize_retention
 
 def service_state(config):
     return HOME / 'state' / ('service_' + str(config['service']['port']) + '.json')
@@ -61,8 +61,10 @@ def doctor(config, profile_name):
     add('version_profile',profile['carla_version'] in profile['supported_carla_versions'],profile)
     if profile['integration']=='leaderboard_b2d':
         root=Path(profile['benchmark_root'])
-        for rel,symbol,methods in [('leaderboard/leaderboard/autoagents/autonomous_agent.py','AutonomousAgent',['__call__','set_global_plan']),('leaderboard/leaderboard/autoagents/agent_wrapper.py','AgentWrapper',['_preprocess_sensor_spec','setup_sensors']),('leaderboard/leaderboard/envs/sensor_interface.py','SensorInterface',['get_data']),('leaderboard/leaderboard/scenarios/scenario_manager.py','ScenarioManager',['load_scenario']),('leaderboard/leaderboard/leaderboard_evaluator.py','LeaderboardEvaluator',['_load_and_run_scenario','_register_statistics','_setup_simulation'])]:
-            path=root/rel
+        evaluator=profile.get('evaluator_entry','leaderboard/leaderboard/leaderboard_evaluator.py')
+        for rel,symbol,methods in [('leaderboard/leaderboard/autoagents/autonomous_agent.py','AutonomousAgent',['__call__','set_global_plan']),('leaderboard/leaderboard/autoagents/agent_wrapper.py','AgentWrapper',['_preprocess_sensor_spec','setup_sensors']),('leaderboard/leaderboard/envs/sensor_interface.py','SensorInterface',['get_data']),('leaderboard/leaderboard/scenarios/scenario_manager.py','ScenarioManager',['load_scenario']),(evaluator,'LeaderboardEvaluator',['_load_and_run_scenario','_register_statistics','_setup_simulation'])]:
+            rel=profile.get('entry_points',{}).get(symbol,{}).get('file',rel)
+            path=within(root,root/rel)
             try:
                 tree=ast.parse(path.read_text());cls=next(n for n in tree.body if isinstance(n,ast.ClassDef) and n.name==symbol);names={x.name for x in cls.body if isinstance(x,(ast.FunctionDef,ast.AsyncFunctionDef))}
                 add(symbol,set(methods)<=names,{'file':str(path),'required':methods,'commit':git_head(root)})
@@ -97,15 +99,20 @@ def execute(args,config):
         worker_dir.mkdir(parents=True,exist_ok=False)
     atomic_json(run_dir/'preflight.json',result)
     child_env={**os.environ,'E2E_SHOW_RUN_DIR':str(run_dir),'E2E_SHOW_TASK_ID':meta['run_id'],'E2E_SHOW_WORKER_ID':worker_id,'PYTHONDONTWRITEBYTECODE':'1',
-               'PYTHONPATH':str(HOME/'bootstrap')+os.pathsep+str(HOME)+(os.pathsep+os.environ['PYTHONPATH'] if os.environ.get('PYTHONPATH') else '')}
-    adapter = getattr(args, 'adapter', None)
-    if adapter:
-        adapter = Path(adapter).resolve()
-        if not adapter.is_file():
-            raise FileNotFoundError(adapter)
-        child_env['E2E_SHOW_ADAPTER'] = str(adapter)
-    else:
-        child_env.pop('E2E_SHOW_ADAPTER', None)
+               'PYTHONPATH':str(CORE_HOME/'bootstrap')+os.pathsep+str(HOME)+(os.pathsep+os.environ['PYTHONPATH'] if os.environ.get('PYTHONPATH') else '')}
+    # GPU属于worker运行资源，不进入任务身份；不同GPU仍归并到同一测评任务。
+    if getattr(args,'simulator_gpu',None) is not None:
+        if args.simulator_gpu<0:raise ValueError('simulator GPU必须为非负整数')
+        child_env['E2E_SHOW_SIMULATOR_GPU']=str(args.simulator_gpu)
+    adapters=[]
+    for value in [meta['profile'].get('capture_adapter'),getattr(args,'adapter',None)]:
+        if not value:continue
+        candidate=Path(value)
+        adapter=(candidate if candidate.is_absolute() else HOME/candidate).resolve()
+        if not adapter.is_file():raise FileNotFoundError(adapter)
+        if str(adapter) not in adapters:adapters.append(str(adapter))
+    child_env.pop('E2E_SHOW_ADAPTER',None)
+    child_env['E2E_SHOW_ADAPTERS']=json.dumps(adapters)
     profile=meta['profile']
     if profile.get('carla_root'):child_env['CARLA_ROOT']=profile['carla_root']
     atomic_json(run_dir/'resolved_config.json',config)
@@ -113,13 +120,13 @@ def execute(args,config):
     child=subprocess.Popen(command,env=child_env,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,start_new_session=True,bufsize=0)
     try:ticks=(Path('/proc')/str(child.pid)/'stat').read_text().rpartition(')')[2].split()[19]
     except FileNotFoundError:ticks=''
-    worker={'worker_id':worker_id,'pid':child.pid,'start_ticks':ticks,'wrapper_pid':os.getpid(),'started_at':now(),'status':'running','command':command}
+    worker={'worker_id':worker_id,'pid':child.pid,'start_ticks':ticks,'wrapper_pid':os.getpid(),'started_at':now(),'status':'running','command':command,'simulator_gpu':getattr(args,'simulator_gpu',None)}
     atomic_json(worker_dir/'worker.json',worker)
     monitor = None
     resource_config = config.get('resources', {})
     if resource_config.get('enabled', True):
         monitor_log = (worker_dir/'resource_monitor.log').open('ab')
-        monitor = subprocess.Popen([sys.executable, str(HOME/'GPU-CPU-usage-record/monitor.py'),
+        monitor = subprocess.Popen([sys.executable, str(CORE_HOME/'GPU-CPU-usage-record/monitor.py'),
                                     '--pid', str(child.pid), '--output', str(worker_dir/'GPU-CPU-usage-record'),
                                     '--interval', str(resource_config.get('interval_seconds', 2))],
                                    stdin=subprocess.DEVNULL, stdout=monitor_log, stderr=monitor_log)
@@ -181,32 +188,67 @@ def execute(args,config):
     return 124 if timed_out else (130 if interrupted else code)
 
 def cleanup_owned_engines(run_dir,worker_id=None):
+    '''只收回本worker声明、UID/会话/启动时间/命令均匹配的模拟器组，包括父shell已退出的情形。'''
     results=[]
     for path in Path(run_dir).glob('owned_engine_*.json'):
         record=json.loads(path.read_text());pid=record['pid'];result={'pid':pid,'state':'already_exited'}
         if worker_id is not None and record.get('worker_id')!=worker_id:continue
-        if process_alive(pid,record['start_ticks']):
-            proc=Path('/proc')/str(pid);cmd=proc.joinpath('cmdline').read_bytes()
-            if proc.stat().st_uid!=os.getuid() or os.getpgid(pid)!=pid or b'CarlaUE4.sh' not in cmd or b'-carla-rpc-port=' not in cmd or str(run_dir).encode() not in cmd:
-                result['state']='identity_mismatch_not_stopped'
-            else:
+        if not str(record.get('start_ticks','')).isdigit():
+            results.append(dict(result,state='identity_mismatch_not_stopped'));continue
+        leader_verified=False
+        try:
+            leader=Path('/proc')/str(pid)
+            stat=(leader/'stat').read_text().rpartition(')')[2].split()
+            if stat[19]!=str(record['start_ticks']):
+                results.append(dict(result,state='identity_mismatch_not_stopped'));continue
+            if stat[0]!='Z':
+                cmd=(leader/'cmdline').read_bytes()
+                leader_verified=(leader.stat().st_uid==os.getuid() and int(stat[2])==pid and int(stat[3])==pid and b'CarlaUE4' in cmd and b'-carla-rpc-port=' in cmd and str(run_dir).encode() in cmd)
+                if not leader_verified:
+                    results.append(dict(result,state='identity_mismatch_not_stopped'));continue
+        except FileNotFoundError:pass
+        members=[];mismatch=False
+        for proc in Path('/proc').iterdir():
+            if not proc.name.isdigit():continue
+            try:
+                if proc.stat().st_uid!=os.getuid():continue
+                stat=(proc/'stat').read_text().rpartition(')')[2].split()
+                if int(stat[2])!=pid or stat[0]=='Z':continue
+                cmd=(proc/'cmdline').read_bytes()
+                # 独立setsid创建的会话ID应等于原组长；不能仅按端口或GPU推断归属。
+                if int(stat[3])!=pid or int(stat[19])<int(record['start_ticks']) or (not leader_verified and (b'CarlaUE4' not in cmd or b'-carla-rpc-port=' not in cmd or str(run_dir).encode() not in cmd)):
+                    mismatch=True
+                members.append((int(proc.name),stat[19]))
+            except (FileNotFoundError,ProcessLookupError):continue
+        if members and mismatch:
+            result['state']='identity_mismatch_not_stopped'
+        elif members:
+            # UE父shell可能早已退出；只看组长PID会漏掉占用端口/显存的Shipping子进程。
+            try:
                 os.killpg(pid,signal.SIGTERM)
                 for _ in range(30):
-                    if not process_alive(pid,record['start_ticks']):break
+                    if not any(process_alive(child,ticks) for child,ticks in members):break
                     time.sleep(.1)
-                if process_alive(pid,record['start_ticks']):os.killpg(pid,signal.SIGKILL)
-                result['state']='owned_group_stopped'
+                if any(process_alive(child,ticks) for child,ticks in members):
+                    os.killpg(pid,signal.SIGKILL)
+                    for _ in range(30):
+                        if not any(process_alive(child,ticks) for child,ticks in members):break
+                        time.sleep(.1)
+                result['state']='owned_group_stop_pending' if any(process_alive(child,ticks) for child,ticks in members) else 'owned_group_stopped'
+                result['members']=[child for child,_ in members]
+            except ProcessLookupError:pass
         results.append(result)
     return results
 
 def cleanup(config,apply=False):
-    from .storage import read_json,run_info
+    from .storage import read_json,run_info,registered_caches
     root=Path(config['storage_root']);rows=[];total=0
     for p in root.glob('*/run.json'):
         info=run_info(p.parent)
         if info:
             folders=[folder for folder in p.parent.glob('routes/*/*') if folder.name in ['images','video'] and folder.is_dir() and not folder.is_symlink()]
             folders.append(p.parent/'exports')
+            folders.extend(registered_caches(p.parent))
             info['cache_bytes']=sum(f.stat().st_size for folder in folders if folder.is_dir() and not folder.is_symlink() for f in folder.rglob('*') if f.is_file() and not f.is_symlink())
             rows.append((p.parent,info));total+=info['cache_bytes']
     policy=normalize_retention(config['retention']);ttl=None if policy['ttl_hours'] is None else policy['ttl_hours']*3600;removed=[]
@@ -231,6 +273,7 @@ def cleanup(config,apply=False):
                 for name in ['images','video']:
                     if name in policy['data_types'] and (route/name).exists():caches.append(route/name)
             if 'archive' in policy['data_types'] and (path/'exports').exists():caches.append(path/'exports')
+            caches.extend(registered_caches(path,policy['data_types']))
             selected_bytes=0
             for cache in caches:
                 within(path,cache,True)
@@ -265,6 +308,7 @@ def main():
         task_parser.add_argument('--kind', choices=['test','evaluation'], help='test=调试测试，evaluation=正式测评')
         if name == 'run':
             task_parser.add_argument('--adapter', help='用户提供的预测提取adapter.py；可选，不加载模型')
+            task_parser.add_argument('--simulator-gpu',type=int,help='当前worker的物理渲染GPU，不改变任务身份')
     p=sub.add_parser('cleanup');p.add_argument('--apply',action='store_true')
     p=sub.add_parser('export');p.add_argument('run_id');p.add_argument('route_id')
     args=parser.parse_args();config=load_config(args.config)

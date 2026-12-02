@@ -16,6 +16,7 @@ SCHEMA = '''
 CREATE TABLE IF NOT EXISTS frames(seq INTEGER PRIMARY KEY, carla_frame INTEGER, sim_time REAL, payload TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS by_carla_frame ON frames(carla_frame);
 CREATE TABLE IF NOT EXISTS assets(id INTEGER PRIMARY KEY, seq INTEGER, sensor_id TEXT, sensor_frame INTEGER, path TEXT UNIQUE, width INTEGER, height INTEGER, bytes INTEGER);
+CREATE TABLE IF NOT EXISTS decisions(event_id TEXT PRIMARY KEY, carla_frame INTEGER, payload TEXT NOT NULL);
 '''
 
 def recording_snapshot(payload, images=None, capture=None, copy_images=True):
@@ -187,6 +188,10 @@ class RouteRecorder:
                             payload['images'].append(dict(asset_id=cursor.lastrowid, sensor_id=sensor_id, sensor_frame=sensor_frame, width=image.width, height=image.height))
                             self.image_bytes += len(content)
                         text = json.dumps(payload, ensure_ascii=False, allow_nan=False, separators=(',', ':'))
+                        decision=payload.get('vl')
+                        if isinstance(decision,dict) and isinstance(decision.get('event_id'),str):
+                            conn.execute('INSERT OR IGNORE INTO decisions VALUES(?,?,?)',
+                                         (decision['event_id'],payload['carla_frame'],json.dumps(decision,ensure_ascii=False)))
                         conn.execute('INSERT INTO frames VALUES (?,?,?,?)', (payload['seq'], payload.get('carla_frame'), payload.get('sim_time'), text))
                         conn.commit()
                         trace.write(text + '\n')
@@ -311,20 +316,103 @@ def read_json(path, default=None):
         return default
 
 
+def resolve_frame_language(conn,payload):
+    '''按event_id读取同一路线的上次干预；原始动作只存引用，不重复写大段QA。
+
+    返回值明确区分当前新发布与历史决策复用。producer的source_frame/clock_domain
+    保持原样；vl_recorded_carla_frame仅指本工具第一次记录该决策的控制帧。
+    '''
+    decision=payload.get('vl')
+    if isinstance(decision,dict) and decision:
+        payload.update(vl_is_reused=False,vl_recorded_carla_frame=payload['carla_frame'])
+        return payload
+    reference=payload.get('vl_reference') or {}
+    if not reference.get('event_id'):
+        main=next(row[2] for row in conn.execute('PRAGMA database_list') if row[1]=='main')
+        route=Path(main).parent;database=route/'public_outputs.sqlite3'
+        if not database.is_file():return payload
+        if database.is_symlink():raise ValueError('附件数据库不能是符号链接')
+        within(route,database,True)
+        reader=sqlite3.connect(database.as_uri()+'?mode=ro',uri=True,timeout=.2)
+        try:
+            attached=reader.execute('SELECT payload,provenance FROM attached_vl_outputs WHERE seq=?',(payload.get('seq'),)).fetchone()
+        except sqlite3.OperationalError as exc:
+            if 'locked' in str(exc):payload['vl_attachment_pending']=True
+            elif 'no such table: attached_vl_outputs' not in str(exc):raise
+            attached=None
+        finally:reader.close()
+        if attached:
+            payload.update(vl=json.loads(attached[0]),vl_attached=True,
+                           vl_attachment_provenance=json.loads(attached[1]),vl_is_reused=False,
+                           vl_recorded_carla_frame=payload['carla_frame'])
+        return payload
+    try:
+        row=conn.execute('SELECT payload,carla_frame FROM decisions WHERE event_id=?',(reference['event_id'],)).fetchone()
+    except sqlite3.OperationalError as exc:
+        if 'no such table: decisions' not in str(exc):raise
+        row=None
+    if row:
+        payload.update(vl=json.loads(row[0]),vl_is_reused=True,vl_recorded_carla_frame=row[1])
+    else:payload['vl_reference_missing']=True
+    return payload
+
+
 def language_events(run):
     '''展示最近事件最多100条/2 MiB；完整原始JSONL继续保存在任务目录。'''
     rows=[]
     for path in Path(run).glob('vl_events_*.jsonl'):
         within(run,path,True)
-        with path.open() as stream:
+        # 只读取每个writer文件末尾4MiB，轮询成本不随整次任务历史无限增长。
+        with path.open('rb') as stream:
+            start=max(0,path.stat().st_size-4*1024**2);stream.seek(start)
+            if start:stream.readline()
             for line in stream:
                 try:event=json.loads(line)
                 except ValueError:continue
-                size=len(line.encode())
+                size=len(line)
                 if size>2*1024**2:continue
                 rows.append((event,size));rows.sort(key=lambda x:x[0].get('recorded_at',''))
                 while len(rows)>100 or sum(n for _,n in rows)>2*1024**2:rows.pop(0)
     return [event for event,_ in rows]
+
+
+def runtime_progress(run):
+    '''读取最多128个worker最新阶段；8KiB文件上限，不扫描历史日志。'''
+    import datetime
+    result=[]
+    for file in sorted(Path(run).glob('workers/*/worker.json'))[-128:]:
+        within(run,file,True)
+        worker=read_json(file,{})
+        alive=process_alive(worker.get('pid',0),worker.get('start_ticks',''))
+        progress=file.parent/'progress.json'
+        if progress.exists():within(run,progress,True)
+        value=read_json(progress,{}) if progress.exists() and progress.stat().st_size<=8192 else {}
+        fields=['stage','status','detail','question_id','source_frame','clock_domain','published_at','route_id','producer_pid']
+        value={k:value[k] for k in fields if k in value} if isinstance(value,dict) else {}
+        elapsed=None
+        if isinstance(value.get('published_at'),str):
+            try:elapsed=max(0,(datetime.datetime.now(datetime.timezone.utc)-datetime.datetime.fromisoformat(value['published_at'])).total_seconds())
+            except (ValueError,TypeError):pass
+        result.append({'worker_id':file.parent.name,'process_alive':alive,
+                       'worker_status':worker.get('status'),'progress':value,'seconds_since_update':elapsed})
+    return result
+
+
+def registered_caches(run,kinds=None):
+    '''清理前重新验证调用方显式注册的媒体目录；GT/QA/模型文件不纳入缓存。'''
+    from .common import checked_cache_directory
+    registry=Path(run)/'registered_cache.json'
+    if not registry.exists():return []
+    if registry.stat().st_size>1024**2:raise ValueError('缓存注册清单超过1MiB')
+    data=read_json(registry,{})
+    entries=data.get('directories',[])
+    if len(entries)>2048:raise ValueError('额外缓存目录数量超过2048')
+    result=[]
+    for entry in entries:
+        if kinds is not None and entry['kind'] not in kinds:continue
+        if not (Path(run)/entry['path']).exists():continue
+        result.append(checked_cache_directory(run,entry['path'],entry['kind']))
+    return result
 
 
 def route_metadata(path):
@@ -354,6 +442,11 @@ def completed_routes(run):
     for file in Path(run).glob('routes/*/result.json'):
         meta=route_metadata(file.parent); record=read_json(file, {})
         if meta.get('status')!='ended' or meta.get('interrupted') or meta.get('invalidated') or not record.get('official_result'):
+            continue
+        # 官方会为Agent/模拟器崩溃也写统计；这不等于完成了一次有效闭环测评。
+        if not meta.get('frames_written') or meta.get('writer_error') or record.get('crash_message'):
+            continue
+        if record.get('entry_status') in ['Rejected','Crashed','Invalid','Skipped']:
             continue
         key=(meta.get('route_name') or str(meta.get('route_index',meta.get('route_id'))),meta.get('repetition',0))
         if key not in result or str(meta.get('ended_at',''))>str(result[key].get('ended_at','')):
@@ -390,11 +483,20 @@ def run_info(path):
     return {k: run.get(k) for k in ['run_id','task_id','display_name','dataset','expected_routes','finished_routes','task_complete','kind','worker_count','active_workers', 'label', 'model', 'created_at', 'ended_at', 'status', 'observed_state', 'process_alive', 'pinned', 'profile_name', 'profile', 'route_count', 'frames_written', 'storage_bytes', 'exit_code','cache_expired_at']}
 
 SIZE_CACHE={}
+SIZE_CACHE_LOCK=threading.Lock()
 def storage_bytes(path):
-    key=str(path);cached=SIZE_CACHE.get(key)
-    if cached and time.monotonic()-cached[0]<15:return cached[1]
+    key=str(path)
+    with SIZE_CACHE_LOCK:
+        cached=SIZE_CACHE.get(key)
+        if cached and time.monotonic()-cached[0]<15:return cached[1]
     size=sum(f.stat().st_size for f in path.rglob('*') if f.is_file() and not f.is_symlink())
-    SIZE_CACHE[key]=(time.monotonic(),size);return size
+    # 只缓存轻量统计，最多256个任务；不随历史任务数量永久增长。
+    with SIZE_CACHE_LOCK:
+        SIZE_CACHE[key]=(time.monotonic(),size)
+        while len(SIZE_CACHE)>256:
+            oldest=min(SIZE_CACHE,key=lambda item:SIZE_CACHE[item][0])
+            SIZE_CACHE.pop(oldest,None)
+    return size
 
 def route_summary(path):
     meta = route_metadata(path)
@@ -423,7 +525,8 @@ def export_status(route):
 def resource_usage(run_dir, limit=180, at=None, worker=None):
     '''监控代码集中在独立目录；记录模块按任务身份读取资源历史。'''
     import importlib.util
-    path = HOME/'GPU-CPU-usage-record/monitor.py'
+    from .common import CORE_HOME
+    path = CORE_HOME/'GPU-CPU-usage-record/monitor.py'
     spec = importlib.util.spec_from_file_location('e2e_usage', path)
     module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
     return module.read_usage(run_dir, limit=limit, at=at, worker=worker)

@@ -10,6 +10,7 @@ def test_port_lease_rejects_another_observer_even_before_carla_binds(tmp_path, m
     reserve = getattr(integration, 'reserve_simulator_ports', None)
     assert callable(reserve), '缺少跨worker端口租约'
     monkeypatch.setattr(integration, 'HOME', tmp_path)
+    monkeypatch.setattr(integration, 'CORE_HOME', tmp_path)
     with socket.socket() as sock:
         sock.bind(('127.0.0.1', 0)); port = sock.getsockname()[1]
     handles = reserve([port])
@@ -27,6 +28,7 @@ def test_port_lease_rejects_another_observer_even_before_carla_binds(tmp_path, m
 def test_busy_rpc_is_rejected_before_calling_official_setup(tmp_path, monkeypatch):
     assert callable(getattr(integration, 'reserve_simulator_ports', None)), '缺少端口检查'
     monkeypatch.setattr(integration, 'HOME', tmp_path)
+    monkeypatch.setattr(integration, 'CORE_HOME', tmp_path)
     calls = []
     with socket.socket() as sock:
         sock.bind(('127.0.0.1', 0)); sock.listen()

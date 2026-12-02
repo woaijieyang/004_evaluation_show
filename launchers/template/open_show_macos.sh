@@ -5,6 +5,10 @@ SSH_TARGET="24_zhangxin@10.176.42.47"
 SSH_PORT=22
 LOCAL_PORT=29530
 REMOTE_PORT=29530
+if [[ "${1:-b2d}" == "vl" ]]; then
+  LOCAL_PORT=29540
+  REMOTE_PORT=29540
+fi
 SSH_KEY=""  # 留空使用这台Mac已有的SSH配置/agent；需要时填本机私钥路径。
 
 url="http://127.0.0.1:$LOCAL_PORT/"

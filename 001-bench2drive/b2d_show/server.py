@@ -11,7 +11,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
 
-from .common import HOME, atomic_json, clean_id, now, process_alive, within, task_workers, metadata_lock, normalize_retention
+from .common import HOME, presentation_asset, atomic_json, clean_id, now, process_alive, within, task_workers, metadata_lock, normalize_retention
 from .storage import (connect_route, read_json, route_metadata, completed_routes, run_info,
                       storage_bytes, route_summary, export_status, resource_usage)
 
@@ -103,10 +103,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def get(self):
         url = urlparse(self.path); path = unquote(url.path); query = parse_qs(url.query)
-        if path in ['/', '/app.js', '/scene.js', '/style.css']:
-            return self.file(HOME / 'web' / {'/':'index.html', '/app.js':'app.js', '/scene.js':'scene.js', '/style.css':'style.css'}[path])
+        if path in ['/', '/app.js', '/scene.js', '/style.css','/vl.js','/vl.css']:
+            return self.file(presentation_asset('web/'+('index.html' if path=='/' else path[1:])))
         if path in ['/GPU-CPU-usage-record/panel.js', '/GPU-CPU-usage-record/panel.css']:
-            return self.file(HOME/path.lstrip('/'))
+            return self.file(presentation_asset(path.lstrip('/')))
         if path == '/api/health':
             return self.respond({'service': 'E2E-AD-show', 'schema_version': 1, 'root': str(self.server.root), 'poll_ms':self.server.config['service'].get('poll_ms',1000),'at': now()})
         if path == '/api/runs':
@@ -141,6 +141,11 @@ class Handler(BaseHTTPRequestHandler):
             run_id=clean_id(match[1]);run=within(self.server.root,self.server.root/run_id,True)
             from .storage import language_events
             return self.respond({'events':language_events(run)})
+        match = re.fullmatch(r'/api/runs/([^/]+)/progress', path)
+        if match:
+            run=within(self.server.root,self.server.root/clean_id(match[1]),True)
+            from .storage import runtime_progress
+            return self.respond({'workers':runtime_progress(run)})
         match = re.fullmatch(r'/api/runs/([^/]+)/routes', path)
         if match:
             run_id = clean_id(match[1]); run = within(self.server.root, self.server.root / run_id, True)
@@ -182,6 +187,8 @@ class Handler(BaseHTTPRequestHandler):
                 if row is None:
                     return self.respond({'frame': None})
                 payload = json.loads(row[0]); requested = payload['seq']
+                from .storage import resolve_frame_language
+                payload=resolve_frame_language(conn,payload)
                 payload.setdefault('action_index',payload['seq']+1)
                 images = conn.execute('SELECT a.* FROM assets a JOIN (SELECT sensor_id,max(seq) s FROM assets WHERE seq<=? GROUP BY sensor_id) b ON a.sensor_id=b.sensor_id AND a.seq=b.s ORDER BY a.id', (requested,)).fetchall()
                 # 重用较早的已采集图像时明确标记其观察帧，绝不宣称新帧已有图像。

@@ -1,8 +1,22 @@
 'use strict';
+
+
 // 纯数据逻辑测试，不打开浏览器，不把合成数据当作正式测评。
 const test=require('node:test'),assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 const source=fs.readFileSync(path.join(__dirname,'../web/app.js'),'utf8');
+
+test('VL extension receives attachment provenance and an immutable route-scoped snapshot',()=>{
+ const helper=source.match(/function publicFrameDetail\([\s\S]*?\n\}/)[0];
+ const context={JSON};vm.createContext(context);vm.runInContext(helper+';this.build=publicFrameDetail;',context);
+ const frame={seq:1,carla_frame:101,vl_attached:true,vl_attachment_provenance:{source:'native.jsonl',sha256:'abc'},vl:{answer:'actual output',clock_domain:'agent_step',source_frame:7}};
+ const detail=context.build(frame,{run:'task_a',route:'route_a',routes:[{route_id:'route_a',status:'ended'}],live:false});
+ frame.vl.answer='later mutation';frame.vl_attachment_provenance.source='changed';
+ assert.equal(detail.route_status,'ended');assert.equal(detail.vl_attached,true);
+ assert.equal(detail.vl_attachment_provenance.source,'native.jsonl');
+ assert.equal(detail.vl.answer,'actual output');assert.equal(detail.vl.clock_domain,'agent_step');
+ assert.equal(detail.vl.source_frame,7);assert.equal(detail.carla_frame,101);
+});
 
 test('duplicate GETs share a bounded request and release it after completion',async()=>{
  const begin=source.indexOf('async function api('),end=source.indexOf('\nconst post=',begin);

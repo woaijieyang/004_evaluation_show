@@ -7,6 +7,11 @@ set "SSH_TARGET=codex_server_JiaXiaosong_5880"
 set "SSH_PORT=22"
 set "LOCAL_PORT=29530"
 set "REMOTE_PORT=29530"
+REM 末尾加vl打开B2D-VL；不加参数仍为B2D。
+if /I "%~1"=="vl" (
+  set "LOCAL_PORT=29540"
+  set "REMOTE_PORT=29540"
+)
 REM SSH_KEY留空：使用本机已有的SSH配置或agent。
 set "SSH_KEY="
 REM ===========================================================

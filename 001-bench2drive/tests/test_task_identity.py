@@ -24,6 +24,23 @@ def test_incomplete_planned_task_cannot_be_exported_as_whole_task(environment):
     assert not (route.run_dir/'exports/task-replay.zip').exists()
 
 
+@pytest.mark.parametrize('entry,message,expected',[
+    ('Finished','',1),
+    ('Finished','Agent crashed',0),
+    ('Crashed','Simulation crashed',0),
+    ('Rejected',"Agent's sensors were invalid",0),
+])
+def test_driving_failure_is_distinct_from_infrastructure_failure(environment,entry,message,expected):
+    from b2d_show.storage import RouteRecorder,completed_routes
+    from b2d_show.common import create_run
+    run,_=create_run(environment,'test_sdk','terminal state','fixture',[],count=1,kind='test')
+    recorder=RouteRecorder(run,{'route_index':0},environment['capture'])
+    recorder.submit({'carla_frame':10,'sim_time':.5})
+    recorder.close({'entry_status':entry,'crash_message':message,
+                    'official_result':{'status':'Failed - Agent got blocked'}})
+    assert len(completed_routes(run))==expected
+
+
 def test_interrupted_official_score_is_not_a_complete_route(environment, monkeypatch):
     from b2d_show.storage import RouteRecorder
     from b2d_show.common import atomic_json

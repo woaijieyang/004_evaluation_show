@@ -9,6 +9,14 @@
 **/engine_cache/
 **/checkpoints/
 **/weights/
+**/model_zoo/
+**/datasets/
+**/node_modules/
+**/*.safetensors
+**/*.whl
+**/*.tar.gz
+**/*.mp4
+**/*.zip
 **/*.pth
 **/*.pt
 **/*.ckpt

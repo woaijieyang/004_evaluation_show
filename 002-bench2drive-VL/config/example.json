@@ -1,0 +1,115 @@
+{
+  "schema_version": 1,
+  "workspace_root": "..",
+  "storage_root": "./runs",
+  "service": {
+    "host": "127.0.0.1",
+    "port": 29540,
+    "poll_ms": 1000
+  },
+  "capture": {
+    "simulator_bev": {
+      "enabled": true,
+      "width": 1024,
+      "height": 1024,
+      "height_m": 50,
+      "fov": 70,
+      "image_hz": 4
+    },
+    "image_hz": 4,
+    "max_camera_width": 640,
+    "jpeg_quality": 85,
+    "bev_max_width": 1024,
+    "bev_jpeg_quality": 95,
+    "bev_camera": {
+      "enabled": false,
+      "sensor_id": "bev",
+      "width": 1024,
+      "height": 1024,
+      "disable_blur": true
+    },
+    "max_cameras": 8,
+    "queue_size": 24,
+    "max_queue_mb": 128,
+    "max_frame_mb": 64,
+    "max_route_image_mb": 2048,
+    "map_waypoint_spacing_m": 5,
+    "actor_radius_m": 65,
+    "max_actors": 48,
+    "max_vl_event_mb": 128
+  },
+  "retention": {
+    "keep_latest_tasks": 10,
+    "ttl_hours": 12,
+    "data_types": [
+      "images",
+      "video",
+      "archive"
+    ],
+    "max_cache_gb": 50
+  },
+  "resources": {
+    "enabled": true,
+    "interval_seconds": 2
+  },
+  "export_limits": {
+    "process_rss_mb": 512,
+    "archive_entries": 100000
+  },
+  "video": {
+    "main_sensor": "CAM_FRONT",
+    "bev_sensor": "bev",
+    "include_other_cameras": false,
+    "include_world_map": false,
+    "include_model_prediction": false,
+    "include_controls": true
+  },
+  "profiles": {
+    "custom_sdk": {
+      "simulator": "CARLA",
+      "carla_version": "0.9.15",
+      "carla_root": "${CARLA_ROOT}",
+      "benchmark": "custom",
+      "benchmark_version": "user-defined",
+      "benchmark_root": "",
+      "integration": "sdk",
+      "supported_carla_versions": [
+        "0.9.15"
+      ],
+      "scope_engine_cleanup": false,
+      "engine_extra_args": []
+    },
+    "b2dvl_0915": {
+      "simulator": "CARLA",
+      "carla_version": "0.9.15",
+      "carla_root": "${CARLA_ROOT}",
+      "benchmark": "Bench2Drive-VL",
+      "benchmark_version": "set-to-your-checkout-commit",
+      "benchmark_root": "${B2DVL_ROOT}",
+      "integration": "leaderboard_b2d",
+      "supported_carla_versions": [
+        "0.9.15"
+      ],
+      "scope_engine_cleanup": true,
+      "engine_extra_args": [
+        "-quality-level=Low"
+      ],
+      "evaluator_entry": "leaderboard/leaderboard/leaderboard_evaluator_local.py",
+      "capture_adapter": "b2dvl_adapter.py",
+      "entry_points": {
+        "AutonomousAgent": {
+          "module": "leaderboard.autoagents.autonomous_agent_local",
+          "file": "leaderboard/leaderboard/autoagents/autonomous_agent_local.py"
+        },
+        "AgentWrapper": {
+          "module": "leaderboard.autoagents.agent_wrapper_local",
+          "file": "leaderboard/leaderboard/autoagents/agent_wrapper_local.py"
+        },
+        "ScenarioManager": {
+          "module": "leaderboard.scenarios.scenario_manager_local",
+          "file": "leaderboard/leaderboard/scenarios/scenario_manager_local.py"
+        }
+      }
+    }
+  }
+}

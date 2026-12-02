@@ -12,8 +12,43 @@ from contextlib import contextmanager
 
 # 展示产物协议标识，供记录读取与导出共用。
 PRESENTATION_VERSION = 4
-HOME = Path(__file__).resolve().parent.parent
+CORE_HOME = Path(__file__).resolve().parent.parent
+# 各框架有独立配置、状态和页面；记录/导出代码共享，不复制两份实现。
+HOME = Path(os.environ.get('E2E_SHOW_HOME', str(CORE_HOME))).resolve()
 ALLOWED_ROOT = Path(os.environ.get('E2E_SHOW_ALLOWED_ROOT', str(HOME.parent))).resolve()
+
+def presentation_asset(relative):
+    '''只解析工具自己的展示资源；模块覆盖页优先，其余复用公共资源。'''
+    path=Path(relative)
+    if path.is_absolute() or '..' in path.parts:
+        raise ValueError('展示资源必须为工具目录内的相对路径')
+    candidate=HOME/path
+    return candidate if candidate.is_file() else CORE_HOME/path
+
+
+def checked_cache_directory(run,relative,kind):
+    '''只接受当前任务内、图像/视频/ZIP文件构成的显式派生缓存目录。'''
+    extensions={'images':{'.jpg','.jpeg','.png','.webp'},'video':{'.mp4','.mkv','.webm'},'archive':{'.zip'}}
+    if kind not in extensions:raise ValueError('未知缓存类型')
+    rel=Path(relative)
+    if rel.is_absolute() or not rel.parts or '..' in rel.parts or rel.parts[0] in ['routes','exports','workers','engine_cache']:
+        raise ValueError('只能注册额外产物目录，标准目录由工具统一管理')
+    run=Path(run).resolve()
+    # 每一级都检查，避免alias/images通过父目录符号链接绕过注册边界。
+    cursor=run
+    for part in rel.parts:
+        cursor=cursor/part
+        if cursor.is_symlink():raise ValueError('注册缓存路径不能经过符号链接')
+    path=within(run,run/rel,True)
+    if path==run or not path.is_dir() or (run/rel).is_symlink():raise ValueError('缓存必须是当前任务内的真实目录')
+    count=0
+    for file in path.rglob('*'):
+        count+=1
+        if count>500000:raise ValueError('单个注册缓存目录超过50万项')
+        if file.is_symlink():raise ValueError('注册缓存不能包含符号链接')
+        if file.is_file() and file.suffix.lower() not in extensions[kind]:
+            raise ValueError('缓存目录混入其他数据，拒绝注册/清理：'+file.name)
+    return path
 
 def now():
     return datetime.datetime.now(datetime.timezone.utc).isoformat()
@@ -54,7 +89,7 @@ def load_config(path=None):
         raise ValueError('服务只允许loopback监听；远端查看使用SSH转发')
     capture = config['capture']
     # 按字节和条数双重限流；字节包含正在编码的帧。
-    for key,default,low,high in [('max_queue_mb',128,8,512),('max_frame_mb',64,1,128)]:
+    for key,default,low,high in [('max_queue_mb',128,8,512),('max_frame_mb',64,1,128),('max_vl_event_mb',128,1,1024)]:
         capture.setdefault(key,default)
         if type(capture[key]) is not int or not low<=capture[key]<=high:
             raise ValueError('capture参数越界: '+key)

@@ -4,6 +4,13 @@
 
 [快速使用](#1-用户使用手册) · [一键脚本](launchers/template/README.md) · [测评接入契约](001-bench2drive/docs/接入契约.md) · [模块与配置](001-bench2drive/README.md)
 
+| 模块 | 用途 | 独立入口与页面 |
+|---|---|---|
+| [001-bench2drive](001-bench2drive/README.md) | B2D / 自定义 CARLA 测评、通用记录与导出核心 | b2d-show.sh，29530 |
+| [002-bench2drive-VL](002-bench2drive-VL/README.md) | B2D-VL 官方问答链、公开语言与 gate 观察；复用公共核心 | b2dvl-show.sh，29540 |
+
+克隆整个仓库后使用，各模块的配置、任务存储和网页服务独立；不包含模型权重或加载器。
+
 ## 1. 用户使用手册
 
 ### 1.1 5880：直接启动
@@ -28,6 +35,22 @@ bash /shareNFS_40/24_ZhangXin/E2E-AD-show/launchers/template/start_server_5880.s
 **③ 完成SSH认证，保持转发窗口打开。** 默认打开 **http://127.0.0.1:29530/**。Windows沿用本机已有的5880别名；Mac使用已填写的用户/IP，需要这台Mac已有有效的SSH认证方式。脚本不包含密钥或密码。
 
 服务器负责模拟器、模型和网页服务；Windows/Mac只负责转发及浏览器显示。结束本机转发不会停止测评，但在线页面会断开。窗口运行期间脚本会尝试恢复异常退出的SSH连接；连续失败会留下错误提示。
+
+**查看 Bench2Drive-VL：三种脚本末尾均加 `vl`，自动切换到 29540。**
+
+```bash
+# 5880 服务器
+bash /shareNFS_40/24_ZhangXin/E2E-AD-show/launchers/template/start_server_5880.sh vl
+# macOS 本机
+bash ./open_show_macos.sh vl
+```
+
+```powershell
+# Windows 本机 PowerShell
+& .\open_show_windows.cmd vl
+```
+
+官方模型服务、原测评参数、问答来源和独立配置详见[VL 模块使用手册](002-bench2drive-VL/README.md#2-在官方测评外加一层包装)。直接双击 Windows 脚本仍默认打开 B2D 页面。
 
 ### 1.2 页面怎么看
 

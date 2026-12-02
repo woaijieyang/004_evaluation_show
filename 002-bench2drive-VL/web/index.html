@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>E2E-AD · VL驾驶回放</title>
+  <link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/vl.css">
+  <link rel="stylesheet" href="/GPU-CPU-usage-record/panel.css">
+</head>
+<body>
+<div class="workspace">
+  <aside class="sidebar" aria-label="测评与路线">
+    <a class="brand" href="/">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="4"/><path d="M9 4v16M6 8h0M6 12h0"/></svg>
+      <span>驾驶回放<small>E2E-AD</small></span>
+    </a>
+    <section class="taskBrowser" aria-label="选择测评">
+      <div class="sideheading"><label for="runSelect">测评记录</label><button id="refreshBtn" class="icon" title="刷新任务目录" aria-label="刷新任务目录">↻</button></div>
+      <input id="taskSearch" type="search" placeholder="搜索测评" aria-label="搜索测评任务">
+      <div class="taskFilters"><select id="taskKind" aria-label="任务类型"><option value="">全部记录</option><option value="evaluation">正式测评</option><option value="test">调试测试</option></select><span id="connection" class="connection">连接中</span></div>
+      <select id="runSelect" aria-label="测评任务"><option value="">正在加载记录…</option></select>
+    </section>
+    <div class="sideheading routeHeading"><label for="routeFilter">路线</label><span id="routeCount">0</span></div>
+    <input id="routeFilter" type="search" placeholder="查找路线或场景" aria-label="搜索路线">
+    <nav id="routeList" class="routeList" aria-label="路线列表"></nav>
+    <details class="storage">
+      <summary><span>存储与保留</span><b id="storageValue">—</b></summary>
+      <div class="storageBody"><p id="retentionText">按整次测评任务保留</p><button id="pinBtn">保留本次任务</button><button id="policyBtn">缓存设置</button></div>
+    </details>
+  </aside>
+
+  <main>
+    <header class="toolbar">
+      <div class="routeIdentity"><div class="titleline"><h1 id="routeTitle">选择路线</h1><span id="runStatus" class="badge">尚未选择</span></div><p id="routeSubtitle">从左侧打开测评记录</p><p id="workPhase" class="workPhase" role="status">等待任务</p></div>
+      <div class="headingactions"><button id="saveTaskBtn" disabled>保存离线包</button><button id="exportBtn" class="primary" disabled>导出视频</button></div>
+    </header>
+
+    <div class="mainContent">
+      <div id="notice" class="notice" role="status" hidden></div>
+      <div class="scenegrid" aria-label="驾驶观测与导航">
+        <section class="panel mapPanel" aria-label="导航图">
+          <div class="panelhead"><h2>导航</h2><div class="mapbuttons"><button id="zoomOut" title="缩小" aria-label="缩小导航图">−</button><button id="followBtn" class="active">跟随</button><button id="fitBtn">全路线</button><button id="zoomIn" title="放大" aria-label="放大导航图">+</button></div></div>
+          <div class="mapCanvasWrap"><canvas id="mapCanvas" aria-label="CARLA道路、参考路线、实际轨迹与周车地图"></canvas><span class="mapbadge" id="townLabel">等待地图</span><span class="navbadge" id="navigationLabel">等待导航命令</span><span class="mapscale" id="mapScale">— m</span></div>
+          <div class="navigationFooter"><span>本条进度 <b id="benchmarkCurrent">—</b></span><span id="benchmarkSignal" title="CARLA GT信号灯">等待信号灯状态</span></div>
+        </section>
+
+        <section class="panel cameraPanel" aria-label="相机观测">
+          <div class="panelhead"><h2>相机</h2><span id="sensorName" class="sensorLabel">CAMERA</span></div>
+          <div class="cameraBody"><div class="heroCamera"><img id="heroImage" alt="所选传感器实际画面" hidden><div id="cameraEmpty" class="empty"><h3>等待相机观测</h3><p>显示 Agent 实际收到的画面</p></div><span id="sensorFrame" class="cameraOverlay">—</span></div><div id="cameraStrip" class="cameraStrip"><div class="cameraSelectorLabels"><label for="sensorSelect">相机视角</label><select id="sensorSelect" aria-label="按Agent配置选择相机视角" disabled></select><span id="sensorPosition">—</span></div><input id="sensorSlider" type="range" min="1" max="1" value="1" step="1" aria-label="相机视角滑动条" disabled></div></div>
+          <p id="cameraMeta" class="viewCaption">真实相机观测</p>
+        </section>
+
+        <section class="panel bevPanel" aria-label="BEV俯视图">
+          <div class="panelhead"><h2>BEV 俯视图</h2><span class="sourceTag">RGB · GT 红框</span></div>
+          <div class="bevViewport"><img id="bevImage" alt="CARLA俯视RGB；红框为本车GT，历史无尺寸记录显示定位框" hidden><div id="bevEmpty" class="empty"><h3>暂无 BEV 观测</h3><p>等待已记录的俯视相机帧</p></div></div>
+          <p id="bevFrame" class="viewCaption">—</p><span id="bevMeta" class="sr-only">—</span>
+        </section>
+      </div>
+
+      <section class="panel playback" aria-label="回放与车辆动作">
+        <div class="playbacktop"><div class="transport"><button id="prevBtn" class="transportStep" title="上一次动作" aria-label="上一次动作">Ⅰ◀</button><button id="playBtn" class="play primary" title="播放或暂停" aria-label="播放或暂停">▶</button><button id="nextBtn" class="transportStep" title="下一次动作" aria-label="下一次动作">▶Ⅰ</button><select id="playSpeed" aria-label="回放速度"><option value="0.5">0.5×</option><option value="0.75">0.75×</option><option value="1" selected>1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="2">2×</option><option value="2.5">2.5×</option><option value="5">5×</option></select><span id="timeLabel" class="tabular">0.00 / 0.00 s</span><span id="playbackMode" class="playbackMode">等待动作</span></div><div class="playbackPosition"><button id="liveBtn" class="live">跟随实时</button><span id="seqLabel" class="tabular">动作 — / —</span><span id="actionOrdinal" class="sr-only">— / —</span></div></div>
+        <div class="timelineTrack"><input id="timeline" type="range" min="1" max="1" value="1" step="1" aria-label="动作序号滑动条" disabled><div class="timelineLabels"><span>第 1 次动作</span><span id="timelineEnd">共 0 次动作</span></div></div>
+        <div class="actionbar" aria-label="当前动作输出"><div class="speedReadout"><span>车速 <small>km/h</small></span><strong id="speed">—</strong></div><div><span>油门 <small>Throttle</small></span><strong id="actionThrottle">—</strong><progress id="throttleBar" max="1" value="0" aria-label="油门"></progress></div><div><span>刹车 <small>Brake</small></span><strong id="actionBrake">—</strong><progress id="brakeBar" max="1" value="0" aria-label="刹车"></progress></div><div><span>转向 <small>Steer</small></span><strong id="actionSteer">—</strong><div class="steerbar"><i id="steerDot"></i></div></div><div class="flagsReadout"><span>档位与状态</span><strong id="actionFlags">—</strong></div></div>
+        <p id="actionGap" class="footnote" hidden></p>
+      </section>
+
+      <section class="decisionPanel" aria-label="语言与决策过程">
+        <header class="decisionHeader"><div><h2>语言与决策</h2><p id="decisionClock">跟随所选动作</p></div><span class="decisionBranch" id="decisionBranch">等待公开输出</span></header>
+        <nav class="decisionChain" id="decisionChain" aria-label="本动作公开推理链"></nav>
+        <div class="decisionBody"><div class="decisionText"><h3>任务 / Question</h3><p id="decisionQuestion">—</p></div><div class="decisionText answer" id="decisionAnswerBox"><h3 id="decisionAnswerType">公开输出</h3><p id="decisionAnswer">—</p></div></div>
+        <footer class="decisionFooter"><span id="decisionGate">—</span><span>已发布耗时 <strong id="decisionLatency">—</strong></span><span id="decisionLatencyScope">—</span></footer>
+        <details class="decisionDetails"><summary>输入引用、来源与节点依赖</summary><dl><dt>数据来源</dt><dd id="decisionSource">—</dd><dt>模型输入引用</dt><dd id="decisionInputs">—</dd><dt>节点依赖</dt><dd id="decisionDependencies">—</dd></dl></details>
+      </section>
+
+      <section class="panel benchmarkPanel" aria-label="Bench2Drive指标和完成进度">
+        <div class="benchmarkMetrics"><div class="benchmarkProgress"><span>任务终态 <small id="benchmarkKind">—</small></span><strong id="benchmarkDone">0 / —</strong><progress id="benchmarkProgress" value="0" max="1" aria-label="任务进度"></progress></div><div><span>Driving Score <small>DS</small></span><strong id="benchmarkDs">—</strong></div><div><span>Route Completion <small>RC</small></span><strong id="benchmarkRc">—</strong></div><div><span>Infraction Score <small>IS</small></span><strong id="benchmarkIs">—</strong></div></div>
+        <details class="scoreExplanation"><summary><span id="benchmark">Benchmark</span> · 评分说明</summary><p id="benchmarkScope">等待官方结果</p><p id="benchmarkReceipt">完整运行与驾驶成功分别统计。</p></details>
+      </section>
+
+      <div class="inspectorHeading"><h2>数据检查</h2><span>按需展开</span></div>
+      <div class="inspectors">
+        <details class="inspector usagePanel" id="resourcesDisclosure" data-inspector="resources"><summary><span>资源使用</span><span id="usageSummary" class="disclosureHint">GPU · CPU · 内存</span></summary><div class="inspectorBody"><div class="usageToolbar"><span class="moduleLabel">GPU-CPU-usage-record</span><div class="usageSelectors"><select id="usageWorker" aria-label="资源worker"></select><select id="usageGpu" aria-label="资源GPU"></select></div><span id="usageState" class="muted">等待采样</span></div><div id="usageEmpty" class="empty"><p>本任务暂无资源记录</p></div><div id="usageContent" class="usageContent" hidden><div class="usageMetrics"><div><span>worker CPU · 单核=100%</span><strong id="usageCpu">—</strong></div><div><span>worker 内存 RSS</span><strong id="usageRam">—</strong></div><div><span>GPU 整卡利用率</span><strong id="usageGpuUtil">—</strong></div><div><span>worker GPU 显存</span><strong id="usageGpuMemory">—</strong></div></div><div class="usageNotes"><span id="usageHost"></span><span id="usageGpuNote"></span></div><canvas id="usageChart" class="usageChart" aria-label="CPU使用历史"></canvas><details class="nestedDetails"><summary>进程树</summary><div class="usageProcessScroll"><table><thead><tr><th>PID</th><th>进程</th><th>CPU</th><th>RSS</th></tr></thead><tbody id="usageProcesses"></tbody></table></div></details><p class="footnote">资源跟随所选动作；整机和整卡负载包含其他进程。</p></div></div></details>
+
+        <details class="inspector" id="modelDisclosure" data-inspector="model"><summary><span>模型与控制</span><span class="disclosureHint">轨迹 · 动作头 · 控制曲线</span></summary><div class="inspectorBody analysisGrid"><section class="predictionPanel"><div class="analysisHead"><h3>模型轨迹</h3><span id="predictionSource" class="muted">尚未采集</span></div><canvas id="predictionCanvas" aria-label="模型原始局部轨迹"></canvas><p id="predictionNote" class="footnote">局部预测与 world 坐标分别呈现。</p><dl class="inlineData"><dt>离散动作头</dt><dd id="modelAction">未采集</dd></dl></section><section class="controlsPanel"><div class="analysisHead"><h3>控制历史</h3><span class="muted">最近 200 次动作</span></div><canvas id="controlChart" aria-label="油门、刹车、转向历史曲线"></canvas><div class="controlLegend"><span><i class="actual"></i>Throttle <b id="throttleVal">—</b></span><span><i class="braking"></i>Brake <b id="brakeVal">—</b></span><span><i class="prediction"></i>Steer <b id="steerVal">—</b></span></div></section></div></details>
+
+        <details class="inspector" id="eventsDisclosure" data-inspector="events"><summary><span>事件与评分 <b id="eventCount" class="countBadge">0</b></span><span class="disclosureHint">官方终态与诊断记录</span></summary><div class="inspectorBody eventGrid"><div id="eventList" class="eventList"><p class="muted">等待路线记录</p></div><details class="nestedDetails"><summary>官方评分原始记录</summary><pre id="officialResult">尚无终止结果</pre></details></div></details>
+
+        <details class="inspector" id="frameDisclosure" data-inspector="frame"><summary><span>帧与数据来源</span><span class="disclosureHint">传感器对齐 · 记录状态 · JSON</span></summary><div class="inspectorBody"><div class="frameMetrics"><div><span>Agent 调用耗时</span><strong id="latency">—</strong><small>ms · 含取观测、预处理与推理</small></div><div><span>仿真时间</span><strong id="simtime">—</strong><small>s</small></div><div><span>CARLA frame</span><strong id="frameNo">—</strong><small id="alignment">等待传感器</small></div><div><span>采集动作数</span><strong id="recordCount">0</strong><small id="dropCount">0 drop</small></div></div><dl class="sourceData"><dt>测评任务</dt><dd id="taskIdentity">—</dd><dt>当前 worker</dt><dd id="routeWorker">—</dd></dl><div class="legend"><span><i class="reference"></i>参考路线</span><span><i class="actual"></i>实际行驶</span><span><i class="ego"></i>本车 GT</span><span><i class="actor"></i>车辆 GT</span><span><i class="pedestrian"></i>行人 GT</span><span><i class="trafficlight"></i>信号灯 GT</span></div><div class="sourceFooter"><p id="provenance">等待真实记录</p><button id="rawBtn">查看当前帧 JSON</button></div></div></details>
+
+        <details class="inspector" id="languageDisclosure" data-inspector="language"><summary><span>语言与任务</span><span id="vlState" class="disclosureHint">可选数据</span></summary><div class="inspectorBody"><div class="vlgrid"><div><h3>任务 / Question</h3><p id="vlInput">当前模型未发布语言任务。</p></div><div><h3>模型输出 / Answer</h3><p id="vlAnswer">当前帧未采集语言输出。</p></div><div><h3>公开节点 / Action</h3><pre id="vlNodes">—</pre></div></div><details class="nestedDetails vlHistory"><summary>独立 VLM 事件</summary><div id="vlEvents" class="eventList">当前没有独立语言事件。</div></details></div></details>
+      </div>
+    </div>
+  </main>
+</div>
+<dialog id="exportDialog"><div class="dialogHead"><h2 id="exportTitle">保存到本机</h2><button id="closeExport">×</button></div><p id="exportDescription">先生成文件，再点击下载保存到本机。Ctrl+S保存网页不能替代回放文件。</p><fieldset id="videoOptions"><legend>主相机＋BEV固定并列，其余内容由你选择</legend><label><input id="videoOthers" type="checkbox">其他相机并列</label><label><input id="videoMap" type="checkbox">导航地图并列</label><label><input id="videoPrediction" type="checkbox">模型轨迹并列</label><label><input id="videoControls" type="checkbox" checked>保留动作输出</label><button id="generateVideoBtn" class="primary">按所选布局生成 MP4</button></fieldset><div id="exportStatus" class="exportStatus">等待任务</div><video preload="metadata" id="exportVideo" controls playsinline muted hidden></video><a id="downloadVideo" class="primary" download hidden>下载到本机</a><button id="saveAsBtn" hidden>选择本机保存位置…</button><p id="saveReceipt" class="footnote"></p><p class="footnote">ZIP请完整解压后用Edge/Chrome打开index.html；MP4用播放器打开。录制中仍可实时查看。</p></dialog>
+<dialog id="policyDialog"><div class="dialogHead"><h2>任务回放缓存</h2><button id="closePolicy">×</button></div><p>以整次测评任务为单位；同一任务的多个GPU/worker/路线共用一个保留名额。</p><label class="policyField">始终保留最近多少次任务<input id="keepTasks" type="number" min="0" max="100000" step="1" value="10"></label><label class="policyField">其余任务结束多少小时后清理<input id="ttlHours" type="number" min="0" max="876000" step="0.5" value="12"></label><label class="policyCheck"><input id="neverExpire" type="checkbox">其余任务也不按时间过期</label><label class="policyField">派生缓存容量阈值（GiB）<input id="cacheBudget" type="number" min="1" max="100000" value="50"></label><label class="policyCheck"><input id="noCacheBudget" type="checkbox">不按容量清理</label><fieldset><legend>允许自动清理的数据类型</legend><label class="policyCheck"><input id="cacheimages" type="checkbox" checked>相机与模拟器 BEV 图像</label><label class="policyCheck"><input id="cachevideo" type="checkbox" checked>MP4 视频</label><label class="policyCheck"><input id="cachearchive" type="checkbox" checked>离线 ZIP 包</label></fieldset><p class="footnote">未勾选的类型不自动删除；全部取消即关闭自动清理。手动保留、运行中和导出中的任务不清理。只删图像/视频/离线包缓存，遥测和评分保留。每60秒检查一次；超容量时提前清理非保护任务，目标回落至80%。受保护任务或未勾选类型可能使占用仍超额。保存后立即生效。</p><button id="savePolicy" class="primary">保存缓存设置</button><span id="policyReceipt"></span></dialog>
+<dialog id="rawDialog"><div class="dialogHead"><h2>当前帧原始记录</h2><button id="closeRaw">×</button></div><pre id="rawJson"></pre></dialog>
+<script src="/GPU-CPU-usage-record/panel.js"></script><script src="/scene.js"></script><script src="/vl.js"></script><script src="/app.js"></script></body></html>

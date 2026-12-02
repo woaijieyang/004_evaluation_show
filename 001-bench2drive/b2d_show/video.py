@@ -42,10 +42,11 @@ class ExportBudget:
 def viewer_fingerprint():
     '''界面、资源板块与BEV绘制逻辑任一更新，旧离线包均应重新生成。'''
     import hashlib
-    from .common import HOME
+    from .common import HOME, presentation_asset
     files = ['web/index.html','web/app.js','web/scene.js','web/style.css','GPU-CPU-usage-record/panel.js',
              'GPU-CPU-usage-record/panel.css','b2d_show/simulator.py']
-    return hashlib.sha256(b''.join((HOME/name).read_bytes() for name in files)).hexdigest()
+    files += [name for name in ['web/vl.js','web/vl.css'] if (HOME/name).is_file()]
+    return hashlib.sha256(b''.join(presentation_asset(name).read_bytes() for name in files)).hexdigest()
 
 def archive_source_fingerprint(run_dir):
     import hashlib
@@ -57,6 +58,11 @@ def archive_source_fingerprint(run_dir):
         for name in ['result.json','map.json']:
             source=path.parent/name
             if source.is_file():digest.update(source.read_bytes())
+        # 原始动作不变时仍可能新增带来源的公开输出附件；旧离线包需失效。
+        for name in ['frames.sqlite3','frames.sqlite3-wal','public_outputs.sqlite3','public_outputs.sqlite3-wal']:
+            database=path.parent/name
+            if database.is_file():
+                stat=database.stat();digest.update((name+':'+str(stat.st_size)+':'+str(stat.st_mtime_ns)).encode())
     for source in sorted(Path(run_dir).glob('vl_events_*.jsonl')):
         stat=source.stat();digest.update((source.name+':'+str(stat.st_size)+':'+str(stat.st_mtime_ns)).encode())
     return digest.hexdigest()
@@ -209,13 +215,17 @@ def export_task_archive(run_dir,limits=None):
                 if len(self.filelist)>=budget.limits['archive_entries']:raise ValueError('离线包超过%s项安全上限，请按任务拆分归档或保留服务器回放'%budget.limits['archive_entries'])
                 return super()._writecheck(zinfo)
         with BoundedArchive(partial,'w',compression=zipfile.ZIP_DEFLATED,compresslevel=3,allowZip64=True) as archive:
-            index=(HOME/'web/index.html').read_text().replace('href="/style.css"','href="style.css"').replace('src="/app.js"','src="app.js"').replace('src="/scene.js"','src="scene.js"').replace('href="/"','href="index.html"')
+            from .common import presentation_asset
+            index=presentation_asset('web/index.html').read_text().replace('href="/style.css"','href="style.css"').replace('src="/app.js"','src="app.js"').replace('src="/scene.js"','src="scene.js"').replace('href="/"','href="index.html"')
+            index=index.replace('src="/vl.js"','src="vl.js"').replace('href="/vl.css"','href="vl.css"')
             index=index.replace('href="/GPU-CPU-usage-record/', 'href="GPU-CPU-usage-record/').replace('src="/GPU-CPU-usage-record/', 'src="GPU-CPU-usage-record/')
             index=index.replace('<script src="app.js">','<script src="task-data.js"></script><script src="app.js">')
             archive.writestr('index.html',index)
-            for name in ['app.js','scene.js','style.css']:archive.write(HOME/'web'/name,name)
+            names=['app.js','scene.js','style.css']
+            names += [name for name in ['vl.js','vl.css'] if (HOME/'web'/name).is_file()]
+            for name in names:archive.write(presentation_asset('web/'+name),name)
             for name in ['panel.js','panel.css']:
-                archive.write(HOME/'GPU-CPU-usage-record'/name,'GPU-CPU-usage-record/'+name)
+                archive.write(presentation_asset('GPU-CPU-usage-record/'+name),'GPU-CPU-usage-record/'+name)
             # 资源历史也分块；manifest只保留每个worker的最近一条及块索引。
             for source in sorted(run_dir.glob('workers/*/GPU-CPU-usage-record/samples.jsonl')):
                 worker=source.parent.parent.name;index=[];batch=[]
@@ -254,6 +264,8 @@ def export_task_archive(run_dir,limits=None):
                         batch=[];available=list(latest.values());size=0
                     for row in frames:
                         frame=json.loads(row[0]);frame.setdefault('action_index',frame['seq']+1)
+                        from .storage import resolve_frame_language
+                        frame=resolve_frame_language(conn,frame)
                         encoded=len(row[0].encode())
                         if batch and (len(batch)>=250 or size+encoded>4*1024**2):flush_chunk()
                         while pending and pending['seq']<=frame['seq']:

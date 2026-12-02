@@ -25,6 +25,22 @@ bash /shareNFS_40/24_ZhangXin/E2E-AD-show/launchers/template/start_server_5880.s
 
 窗口运行期间，SSH异常退出会等待3秒重连；连续短连接失败最多尝试3次，长时间正常连接后的断开重新计数。手动Ctrl+C或关闭窗口结束本机转发，脚本不安装后台服务。认证错误仍需用户修正，不会保存密码。
 
+**本次 B2D-VL 页面：三个脚本均在末尾加 `vl`，端口自动改为 29540。**
+
+```bash
+# 5880 服务器
+bash /shareNFS_40/24_ZhangXin/E2E-AD-show/launchers/template/start_server_5880.sh vl
+# macOS 本机
+bash ./open_show_macos.sh vl
+```
+
+```powershell
+# Windows 本机 PowerShell；也可输入 & 后拖入文件，末尾加 vl
+& .\open_show_windows.cmd vl
+```
+
+不加参数仍查看 B2D 的 29530。若同时打开两套页面，分别运行两次本机脚本并保持各自窗口开启。
+
 Windows示例沿用本机已有的 `codex_server_JiaXiaosong_5880` 别名；没有这个别名的电脑，可以把 `SSH_TARGET` 改为 `24_zhangxin@10.176.42.47`。Mac已填这个地址，但仍需在这台Mac上有有效的SSH登录方式；脚本不附带、复制或保存任何密钥/密码。
 
 服务器终端不能替Windows/Mac创建本机端口，转发需要在本机发起。把本机文件拖入SSH终端也不会自动上传，所以服务器端请使用第一步的远端路径。

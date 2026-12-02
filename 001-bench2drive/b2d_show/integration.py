@@ -12,7 +12,7 @@ import shlex
 import sys
 import time
 
-from .common import HOME, atomic_json, jsonable, now
+from .common import HOME, CORE_HOME, atomic_json, jsonable, now
 from .storage import RouteRecorder
 from .simulator import is_bev
 
@@ -158,7 +158,7 @@ def snapshot_control(agent, control, latency_ms):
                     velocity=vec(velocity), speed_mps=math.sqrt(velocity.x**2 + velocity.y**2 + velocity.z**2),
                    control={k: jsonable(getattr(control, k)) for k in ['throttle', 'steer', 'brake', 'hand_brake', 'reverse', 'gear', 'manual_gear_shift']},
                    inference_ms=latency_ms, sensor_frames=sensor_frames, sensor_alignment=all(f == snap.frame for f in sensor_frames.values()),
-                    prediction=STATE['prediction'], navigation=STATE['tick'], vl=STATE.pop('vl',None), actors=actors, criteria=criteria,
+                    prediction=STATE['prediction'], navigation=STATE['tick'], vl=STATE.get('vl'), vl_reference=STATE.get('last_vl_ref'), actors=actors, criteria=criteria,
                     traffic_lights=traffic_lights,
                     ego_traffic_light={'at_light': ego.is_at_traffic_light(), 'state': str(ego.get_traffic_light_state()), 'source': 'CARLA GT'},
                    applied_phase='agent_return_before_world_apply_control', prediction_missing=STATE['prediction'] is None)
@@ -190,7 +190,8 @@ def snapshot_control(agent, control, latency_ms):
             images[observer.sensor_id]=(sample['frame'],sample['rgb'])
             payload['simulator_bev']={'sensor_id':observer.sensor_id,'sensor_frame':sample['frame'],
                                       'sim_time':sample['sim_time'],'source':'CARLA dedicated observer'}
-    recorder.submit(payload, images)
+    accepted=recorder.submit(payload, images)
+    if accepted and STATE.get('vl') is payload.get('vl'):STATE.pop('vl',None)
     STATE['packet'] = None
 
 def wrap_agent_call(original):
@@ -252,9 +253,10 @@ def wrap_camera_spec(original):
         return type_, id_, transform, attributes
     return wrapped
 
-def wrap_model(original, extractor=None, kind='prediction'):
+def wrap_model(original, extractor=None, kind='prediction',before=None):
     @functools.wraps(original)
     def wrapped(self, *args, **kwargs):
+        if before is not None and STATE['active']:observe(before,self,args,kwargs)
         output = original(self, *args, **kwargs)
         observe(latest_prediction, self, output, extractor, kind)
         return output
@@ -307,7 +309,7 @@ def wrap_scenario(original):
     @functools.wraps(original)
     def wrapped(self, args, config, *rest, **kwargs):
         STATE['route_count'] += 1
-        STATE.update(packet=None, prediction=None, tick=None, ego=None, last_image_time=-1e10, bev_camera_specs={},simulator_bev_observer=None)
+        STATE.update(packet=None, prediction=None, tick=None, vl=None, last_vl_ref=None, ego=None, last_image_time=-1e10, bev_camera_specs={},simulator_bev_observer=None)
         metadata = {'route_index': config.index, 'route_name': config.name, 'repetition': config.repetition_index,
                     'town': config.town, 'scenario': [getattr(s, 'name', None) for s in config.scenario_configs],
                     'official_routes': str(args.routes), 'official_agent': str(args.agent), 'agent_config': str(args.agent_config)}
@@ -319,7 +321,7 @@ def wrap_scenario(original):
             observer=STATE.pop('simulator_bev_observer',None)
             if observer is not None:observe(observer.close)
             recorder.close(STATE.pop('official_result', None))
-            STATE.update(recorder=None, ego=None, packet=None, prediction=None)
+            STATE.update(recorder=None, ego=None, packet=None, prediction=None,vl=None,last_vl_ref=None)
     return wrapped
 
 def wrap_statistics(original):
@@ -347,7 +349,7 @@ def reserve_simulator_ports(ports):
     '''
     import fcntl
     import socket
-    directory=HOME/'state/port_leases';directory.mkdir(parents=True,exist_ok=True)
+    directory=CORE_HOME/'state/port_leases';directory.mkdir(parents=True,exist_ok=True)
     handles=[]
     try:
         for port in sorted(set(ports)):
@@ -418,12 +420,24 @@ def patch_module(module):
     cls = vars(module).get('LeaderboardEvaluator')
     if inspect.isclass(cls) and cls.__module__ == module.__name__:
         patch_evaluator(cls)
+    grouped={}
     for hook in ADAPTER_HOOKS:
-        if module.__name__ != hook['module']:
-            continue
-        cls = vars(module).get(hook['class'])
-        if inspect.isclass(cls):
-            patch(cls, hook['method'], lambda original, extract=hook['extract'], kind=hook.get('kind', 'prediction'): wrap_model(original, extract, kind))
+        if module.__name__==hook['module']:grouped.setdefault((hook['class'],hook['method']),[]).append(hook)
+    for (class_name,method),hooks in grouped.items():
+        cls=vars(module).get(class_name)
+        if not inspect.isclass(cls):continue
+        def factory(original,callbacks=tuple(hooks)):
+            @functools.wraps(original)
+            def wrapped(self,*args,**kwargs):
+                if STATE['active']:
+                    for callback in callbacks:
+                        if callback.get('before'):observe(callback['before'],self,args,kwargs)
+                output=original(self,*args,**kwargs)
+                for callback in callbacks:
+                    observe(latest_prediction,self,output,callback['extract'],callback.get('kind','prediction'))
+                return output
+            return wrapped
+        patch(cls,method,factory)
 
 class Loader(importlib.abc.Loader):
     def __init__(self, original): self.original = original
@@ -439,6 +453,7 @@ class Finder(importlib.abc.MetaPathFinder):
     def find_spec(self, fullname, path=None, target=None):
         suffix = fullname.rsplit('.', 1)[-1]
         vl_modules=[x['module'] for x in RUN['profile'].get('vl_hooks',[])]+[x['module'] for x in ADAPTER_HOOKS]
+        vl_modules += [x['module'] for x in RUN['profile'].get('entry_points',{}).values() if x.get('module')]
         if fullname not in vl_modules and suffix not in ['agent_wrapper', 'autonomous_agent', 'sensor_interface', 'scenario_manager', 'leaderboard_evaluator']:
             return None
         spec = importlib.machinery.PathFinder.find_spec(fullname, path)
@@ -454,6 +469,11 @@ def install_process_guard():
         def __init__(self, args, *positional, **kwargs):
             if isinstance(args, str) and 'CarlaUE4.sh' in args and '-carla-rpc-port=' in args:
                 extras = list(RUN['profile'].get('engine_extra_args', []))
+                worker_gpu=os.environ.get('E2E_SHOW_SIMULATOR_GPU')
+                if worker_gpu is not None:
+                    if not worker_gpu.isdecimal():raise ValueError('simulator GPU必须为非负整数')
+                    extras=[x for x in extras if not x.startswith('-graphicsadapter=')]
+                    extras.append('-graphicsadapter='+worker_gpu)
                 user_dir = Path(RUN['run_dir']) / 'engine_cache' / str(os.getpid()); user_dir.mkdir(parents=True, exist_ok=True)
                 extras.append('-UserDir=' + str(user_dir))
                 args += ' ' + ' '.join(shlex.quote(x) for x in extras)
@@ -480,8 +500,9 @@ def install():
     global RUN
     run_dir = Path(os.environ['E2E_SHOW_RUN_DIR']).resolve()
     RUN = json.loads((run_dir / 'run.json').read_text()); RUN['run_dir'] = str(run_dir)
-    if os.environ.get('E2E_SHOW_ADAPTER'):
-        load_adapter(os.environ['E2E_SHOW_ADAPTER'])
+    adapters=json.loads(os.environ.get('E2E_SHOW_ADAPTERS','[]'))
+    if os.environ.get('E2E_SHOW_ADAPTER'):adapters.append(os.environ['E2E_SHOW_ADAPTER'])
+    for path in dict.fromkeys(adapters):load_adapter(path)
     sys.meta_path.insert(0, Finder())
     install_process_guard()
     # python path/to/leaderboard_evaluator.py以__main__执行，不经过import loader。

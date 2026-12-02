@@ -2,6 +2,16 @@
 const $=id=>document.getElementById(id);
 const state={run:null,runInfo:null,route:null,routes:[],frames:[],map:{roads:[],reference_route:[]},frame:null,index:0,live:false,playing:false,sensor:null,generation:0,follow:true,zoom:1,pan:[0,0],lastPlayback:0,exportTimer:null,totalActions:0,requestedAction:1,policy:{keep_latest_tasks:10,ttl_hours:12}};
 let pollBusy=false,lastVlRefresh=0;
+function publicFrameDetail(frame,selection){
+ // 扩展只收到独立公开快照，保留来源时钟与历史附件标记，不暴露核心可变state。
+ const detail={run_id:selection.run,route_id:selection.route,
+  route_status:selection.routes.find(r=>r.route_id===selection.route)?.status,
+  seq:frame.seq,carla_frame:frame.carla_frame,live:selection.live,
+  vl_is_reused:frame.vl_is_reused,vl_recorded_carla_frame:frame.vl_recorded_carla_frame,
+  vl_attached:frame.vl_attached,vl_attachment_provenance:frame.vl_attachment_provenance,
+  vl:frame.vl||{}};
+ return JSON.parse(JSON.stringify(detail));
+}
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const base=()=>`/api/runs/${encodeURIComponent(state.run)}/routes/${encodeURIComponent(state.route)}`;
 function notice(text,kind='info'){$('notice').hidden=!text;$('notice').textContent=text||'';$('notice').dataset.kind=kind;}
@@ -91,6 +101,7 @@ async function chooseRun(id){
 }
 
 function resetObservation(){
+ if(typeof window.dispatchEvent==='function'&&typeof window.CustomEvent==='function')window.dispatchEvent(new window.CustomEvent('e2e-show-frame',{detail:{run_id:state.run,route_id:state.route,vl:null}}));
  state.sensorSpecs={};state.bevStatus=null;state.cameraRetry=false;
  for(const id of ['exportBtn','saveTaskBtn','rawBtn','playBtn','prevBtn','nextBtn','liveBtn'])$(id).disabled=true;
  for(const id of ['routeTitle','routeSubtitle','sensorName','navigationLabel','cameraMeta','bevFrame','usageSummary','predictionSource','predictionNote','modelAction','alignment','provenance'])$(id).title='';
@@ -249,6 +260,8 @@ function renderFrame(){$('rawBtn').disabled=false;const f=state.frame,c=f.contro
  const question=vl.instruction||vl.question||(typeof lang==='object'&&lang?.question)||'当前帧未发布语言任务。';
  const answer=vl.answer||(typeof lang==='string'?lang:lang?.answer)||(lang?JSON.stringify(lang):'当前帧未采集语言输出。');
  $('vlInput').textContent=question;$('vlAnswer').textContent=answer;$('vlNodes').textContent=vl.reasoning_nodes||vl.action?JSON.stringify(vl.reasoning_nodes||vl.action,null,2):'—';$('vlState').textContent=Object.keys(vl).length||lang?'已采集公开任务字段':'本次动作未发布';
+ // 公开展示扩展只收到独立快照，不获得核心可变state或整段路线数据。
+ if(typeof window.dispatchEvent==='function'&&typeof window.CustomEvent==='function')window.dispatchEvent(new window.CustomEvent('e2e-show-frame',{detail:publicFrameDetail(f,state)}));
 }
 function renderEvents(route){const events=[];if(route.started_at)events.push({title:'路线观测开始',detail:route.started_at,seq:0});if(route.writer_error)events.push({title:'采集错误',detail:route.writer_error});if(route.dropped_frames)events.push({title:'采集队列有丢帧',detail:`${route.dropped_frames} 个step没有落盘，seq保留间隙`});const criteria=state.frames.at(-1)?.criteria||[];for(const criterion of criteria){for(const event of criterion.events||[])events.push({title:criterion.name+' · '+criterion.status,detail:event.message});}const result=route.result?.official_result;if(result){events.push({title:'官方路线状态',detail:result.status||'已写入统计'});for(const [type,items] of Object.entries(result.infractions||{}))for(const item of items)events.push({title:type,detail:String(item)});}
  const brakes=state.frames.filter((f,i)=>i&&f.control?.brake>.5&&(state.frames[i-1].control?.brake||0)<=.5).slice(-5);for(const f of brakes)events.push({title:'控制事件 · 制动 > 0.5',detail:`frame ${f.carla_frame} · 仅控制信号，不是碰撞判定`,seq:f.seq});
