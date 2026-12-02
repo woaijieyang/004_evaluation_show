@@ -68,6 +68,19 @@ def within(root, value, exists=False):
         raise FileNotFoundError(path)
     return path
 
+def normalize_simulator_bev(value):
+    '''配置文件与直接SDK调用共享相机边界；返回副本，不修改调用方字典。'''
+    if not isinstance(value,dict):raise ValueError('simulator_bev必须为dict')
+    observer={'enabled':True,'width':1024,'height':1024,'height_m':50,'fov':70,'image_hz':4,**value}
+    if type(observer['enabled']) is not bool:raise ValueError('simulator_bev.enabled必须为bool')
+    for key,low,high in [('width',128,1920),('height',128,1920),('height_m',10,200),('fov',10,150),('image_hz',.1,20)]:
+        if type(observer[key]) not in [int,float] or not math.isfinite(observer[key]) or not low<=observer[key]<=high:
+            raise ValueError('simulator_bev参数越界: '+key)
+    if type(observer['width']) is not int or type(observer['height']) is not int:
+        raise ValueError('simulator_bev宽高必须为整数')
+    return observer
+
+
 def load_config(path=None):
     default = HOME/'config/default.json'
     path = Path(path or (default if default.exists() else HOME/'config/example.json')).resolve()
@@ -95,15 +108,7 @@ def load_config(path=None):
             raise ValueError('capture参数越界: '+key)
     if capture['max_frame_mb']>capture['max_queue_mb']:
         raise ValueError('单帧预算不能超过采集队列预算')
-    observer=capture.setdefault('simulator_bev',{'enabled':True,'width':1024,'height':1024,'height_m':50,'fov':70,'image_hz':4})
-    if type(observer.get('enabled',True)) is not bool:
-        raise ValueError('simulator_bev.enabled必须为bool')
-    for key,default,low,high in [('width',1024,128,1920),('height',1024,128,1920),('height_m',50,10,200),('fov',70,10,150),('image_hz',4,.1,20)]:
-        observer.setdefault(key,default)
-        if type(observer[key]) not in [int,float] or not math.isfinite(observer[key]) or not low<=observer[key]<=high:
-            raise ValueError('simulator_bev参数越界: '+key)
-    if type(observer['width']) is not int or type(observer['height']) is not int:
-        raise ValueError('simulator_bev宽高必须为整数')
+    capture['simulator_bev']=normalize_simulator_bev(capture.get('simulator_bev',{}))
     for key, low, high in [('image_hz', .1, 20), ('max_camera_width', 64, 1920), ('jpeg_quality', 30, 95), ('max_cameras', 1, 8), ('queue_size', 1, 128), ('max_route_image_mb', 1, 100000)]:
         if not low <= capture[key] <= high:
             raise ValueError('capture参数越界: ' + key)

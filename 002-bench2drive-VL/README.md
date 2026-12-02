@@ -145,7 +145,7 @@ publish_vl(source='my_agent.actual_forward', question_id=47,
 
 语言消息必须为有限 JSON，单条最多 2 MiB；逐 writer 事件文件默认 128 MiB。每个控制步引用最近一次真实决策，不重复复制整条问答历史。切换路线时清空上一条路线的关联。运行阶段只保留最新一个不超过 8 KiB 的状态文件。
 
-历史日志经调用方核对后可用 attach_public_outputs 附加；数据单独存 public_outputs.sqlite3，页面标为“历史公开日志附件”。缺失日志或无法证明时钟对应时不补造。接口范围、幂等和回滚约定见[历史输出契约](../001-bench2drive/docs/接入契约.md#81-已结束任务的历史公开输出)。
+历史日志经调用方核对后可用 attach_public_outputs 附加；数据单独存 public_outputs.sqlite3，页面标为“历史公开日志附件”。缺失日志或无法证明时钟对应时不补造。接口范围、幂等和回滚约定见[历史输出契约](../001-bench2drive/docs/接入契约.md#historical-public-outputs)。
 
 ## 4. 配置清单
 

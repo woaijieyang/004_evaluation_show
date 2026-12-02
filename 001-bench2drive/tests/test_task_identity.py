@@ -12,6 +12,64 @@ from b2d_show.common import create_run
 from b2d_show.server import ShowServer
 
 
+@pytest.mark.parametrize('timeout,gpu', [(-1,None),(float('nan'),None),(float('inf'),None),(float('-inf'),None),(0,-1)])
+def test_invalid_run_options_fail_before_preflight_or_side_effects(environment,monkeypatch,timeout,gpu):
+    from types import SimpleNamespace
+    from b2d_show import cli
+    monkeypatch.setattr(cli,'doctor',lambda *_:pytest.fail('非法参数不应启动preflight或服务'))
+    args=SimpleNamespace(command=['--','python','official.py'],timeout_seconds=timeout,simulator_gpu=gpu,adapter=None,profile='test_sdk')
+    with pytest.raises(ValueError):cli.execute(args,environment)
+    assert not list(Path(environment['storage_root']).glob('*/workers/*'))
+
+
+def test_missing_user_adapter_fails_before_preflight(environment,monkeypatch,tmp_path):
+    from types import SimpleNamespace
+    from b2d_show import cli
+    monkeypatch.setattr(cli,'doctor',lambda *_:pytest.fail('不存在的adapter不应启动服务'))
+    args=SimpleNamespace(command=['--','python','official.py'],timeout_seconds=0,simulator_gpu=None,adapter=str(tmp_path/'missing.py'),profile='test_sdk')
+    with pytest.raises(FileNotFoundError):cli.execute(args,environment)
+
+
+@pytest.mark.parametrize('metadata',[[],{'route_id':'caller_override'}])
+def test_sdk_invalid_route_metadata_leaves_no_partial_route(environment,monkeypatch,metadata):
+    from b2d_show.sdk import EvaluationRecorder
+    run,_=create_run(environment,'test_sdk','SDK metadata contract','fixture',[],count=1,kind='test')
+    monkeypatch.setenv('E2E_SHOW_RUN_DIR',str(run))
+    recorder=EvaluationRecorder()
+    with pytest.raises(ValueError):recorder.start_route(metadata)
+    assert not list((run/'routes').glob('*'))
+
+
+@pytest.mark.parametrize('vl',[{'gate':{'score':2.0}},{'language_generated':'false'},{'unknown_field':'value'},
+                             {'pipeline':{'nodes':[None]}},{'pipeline':{'edges':[None]}},{'reasoning_nodes':[None]},False,{1:'invalid key'}])
+def test_sdk_frame_vl_uses_the_same_contract_as_public_messages(environment,monkeypatch,vl):
+    from b2d_show.sdk import EvaluationRecorder
+    run,_=create_run(environment,'test_sdk','SDK VL contract','fixture',[],count=1,kind='test')
+    monkeypatch.setenv('E2E_SHOW_RUN_DIR',str(run))
+    recorder=EvaluationRecorder();recorder.start_route({'route_index':1})
+    try:
+        with pytest.raises(ValueError):recorder.record({'carla_frame':1,'sim_time':.05,'vl':vl})
+        assert recorder.route.count==0,'错误公开消息不能占用动作序号或进入后台写入'
+    finally:recorder.close()
+
+
+def test_unexpected_post_failure_returns_json_instead_of_disconnecting(environment,monkeypatch):
+    import urllib.error
+    import b2d_show.server as api
+    server=ShowServer(environment)
+    thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
+    base='http://127.0.0.1:'+str(server.server_address[1])
+    def fail_policy(_value):raise RuntimeError('test storage failure')
+    monkeypatch.setattr(api,'normalize_retention',fail_policy)
+    request=urllib.request.Request(base+'/api/policy',data=b'{}',headers={'Content-Type':'application/json','Origin':base},method='POST')
+    try:
+        with pytest.raises(urllib.error.HTTPError) as error:urllib.request.urlopen(request,timeout=3)
+        assert error.value.code==500
+        assert json.loads(error.value.read())['error']=='RuntimeError: test storage failure'
+    finally:
+        server.shutdown();server.server_close();server.exports.shutdown();thread.join()
+
+
 def test_incomplete_planned_task_cannot_be_exported_as_whole_task(environment):
     from test_pipeline import record
     from b2d_show.common import atomic_json

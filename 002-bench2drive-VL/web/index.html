@@ -64,17 +64,18 @@
         <p id="actionGap" class="footnote" hidden></p>
       </section>
 
-      <section class="decisionPanel" aria-label="语言与决策过程">
-        <header class="decisionHeader"><div><h2>语言与决策</h2><p id="decisionClock">跟随所选动作</p></div><span class="decisionBranch" id="decisionBranch">等待公开输出</span></header>
-        <nav class="decisionChain" id="decisionChain" aria-label="本动作公开推理链"></nav>
-        <div class="decisionBody"><div class="decisionText"><h3>任务 / Question</h3><p id="decisionQuestion">—</p></div><div class="decisionText answer" id="decisionAnswerBox"><h3 id="decisionAnswerType">公开输出</h3><p id="decisionAnswer">—</p></div></div>
-        <footer class="decisionFooter"><span id="decisionGate">—</span><span>已发布耗时 <strong id="decisionLatency">—</strong></span><span id="decisionLatencyScope">—</span></footer>
-        <details class="decisionDetails"><summary>输入引用、来源与节点依赖</summary><dl><dt>数据来源</dt><dd id="decisionSource">—</dd><dt>模型输入引用</dt><dd id="decisionInputs">—</dd><dt>节点依赖</dt><dd id="decisionDependencies">—</dd></dl></details>
-      </section>
-
       <section class="panel benchmarkPanel" aria-label="Bench2Drive指标和完成进度">
         <div class="benchmarkMetrics"><div class="benchmarkProgress"><span>任务终态 <small id="benchmarkKind">—</small></span><strong id="benchmarkDone">0 / —</strong><progress id="benchmarkProgress" value="0" max="1" aria-label="任务进度"></progress></div><div><span>Driving Score <small>DS</small></span><strong id="benchmarkDs">—</strong></div><div><span>Route Completion <small>RC</small></span><strong id="benchmarkRc">—</strong></div><div><span>Infraction Score <small>IS</small></span><strong id="benchmarkIs">—</strong></div></div>
         <details class="scoreExplanation"><summary><span id="benchmark">Benchmark</span> · 评分说明</summary><p id="benchmarkScope">等待官方结果</p><p id="benchmarkReceipt">完整运行与驾驶成功分别统计。</p></details>
+      </section>
+
+      <section class="decisionPanel" aria-label="语言与决策过程">
+        <header class="decisionHeader"><div><h2>语言与决策</h2><p id="decisionClock">跟随所选动作</p></div><span class="decisionBranch" id="decisionBranch">等待公开输出</span></header>
+        <nav class="decisionChain" id="decisionChain" aria-label="本动作公开推理链"></nav>
+        <div class="decisionBody" id="decisionBody"><div class="decisionText" id="decisionQuestionBox"><h3>任务 / Question</h3><p id="decisionQuestion">—</p></div><div class="decisionText answer" id="decisionAnswerBox"><h3 id="decisionAnswerType">公开输出</h3><p id="decisionAnswer">—</p></div></div>
+        <p class="decisionEmptyNote" id="decisionDirectNote" hidden></p>
+        <footer class="decisionFooter"><span id="decisionGate">—</span><span>已发布耗时 <strong id="decisionLatency">—</strong></span><span id="decisionLatencyScope">—</span></footer>
+        <details class="decisionDetails"><summary>输入引用、来源与节点依赖</summary><dl><dt>数据来源</dt><dd id="decisionSource">—</dd><dt>模型输入引用</dt><dd id="decisionInputs">—</dd><dt>节点依赖</dt><dd id="decisionDependencies">—</dd></dl></details>
       </section>
 
       <div class="inspectorHeading"><h2>数据检查</h2><span>按需展开</span></div>

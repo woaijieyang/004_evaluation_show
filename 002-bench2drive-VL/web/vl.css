@@ -9,6 +9,8 @@
 .decisionChain button{min-width:59px;padding:8px 13px;font-size:14px;border-radius:9px;box-shadow:0 2px 3px #162c4810;background:linear-gradient(#fff,#f5f7fa);border:1px solid #d7dfe9}
 .decisionChain button[data-reference=true]{color:#87600f;background:#fff8e8}.decisionChain button[data-active=true]{border-color:#3d82df;box-shadow:0 0 0 2px #397edc16;color:#19539e}
 .decisionBody{display:grid;grid-template-columns:1fr 1.2fr;gap:18px;padding:20px 24px}.decisionText{min-width:0;padding:17px 18px;border:1px solid #e6ebf2;border-radius:12px;background:#fff}
+.decisionBody[data-single=true]{grid-template-columns:1fr}.decisionBody[hidden],.decisionText[hidden],.decisionEmptyNote[hidden]{display:none}
+.decisionEmptyNote{margin:0;padding:16px 24px;font-size:15px;line-height:1.65;color:#53657b;background:#fafcfe}
 .decisionText h3{font-size:14px;color:#6c7d91;font-weight:600;margin:0 0 12px}.decisionText p{font-size:16px;line-height:1.65;white-space:pre-wrap;overflow-wrap:anywhere;max-height:270px;overflow:auto;margin:0;color:#26384e}
 .decisionText.answer{background:#f5f9ff;border-color:#dfeafb}.decisionText.answer[data-reference=true]{background:#fff9ee;border-color:#f0e4c8}
 .decisionFooter{display:flex;gap:22px;align-items:center;flex-wrap:wrap;padding:0 24px 20px;font-size:13px;color:#6b798c}.decisionFooter strong{font-size:16px;color:#31415b}

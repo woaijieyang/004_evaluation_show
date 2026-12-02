@@ -177,6 +177,8 @@ def vl_snapshot(fields):
     gate只记录公开概率与实际开关；关闭语言分支时answer可以为None。
     input_refs引用已记录的sensor/asset，不经该接口读取任意磁盘文件。
     '''
+    if not isinstance(fields,dict) or any(not isinstance(key,str) for key in fields):
+        raise ValueError('vl必须为字段名是字符串的dict')
     allowed={'instruction','question','answer','reasoning_nodes','action','latency_ms',
              'request_id','source_frame','source','question_id','event_id',
              'clock_domain','frame_alignment','language_generated','gate',
@@ -219,6 +221,16 @@ def vl_snapshot(fields):
         for key in ['nodes','edges']:
             if key in pipeline and (not isinstance(pipeline[key],list) or len(pipeline[key])>256):
                 raise ValueError('pipeline.'+key+'必须为最多256项的列表')
+        # 嵌套条目也要检查，避免JSON合法但节点为null时使前端问答链中断。
+        for node in pipeline.get('nodes',[]):
+            if not isinstance(node,dict) or type(node.get('id')) not in [int,str]:
+                raise ValueError('pipeline.nodes每项必须为含int/str id的dict')
+        for edge in pipeline.get('edges',[]):
+            if not isinstance(edge,dict) or any(type(edge.get(key)) not in [int,str] for key in ['from','to']):
+                raise ValueError('pipeline.edges每项必须为含int/str from/to的dict')
+    reasoning=value.get('reasoning_nodes')
+    if isinstance(reasoning,list) and any(not isinstance(node,dict) for node in reasoning):
+        raise ValueError('reasoning_nodes列表中的每项必须为dict')
     return value
 
 

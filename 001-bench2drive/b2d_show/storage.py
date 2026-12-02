@@ -81,6 +81,11 @@ def recording_snapshot(payload, images=None, capture=None, copy_images=True):
 class RouteRecorder:
     """有界队列；满队列明确记录drop数，绝不阻塞模型等待磁盘/图像编码。"""
     def __init__(self, run_dir, metadata, capture):
+        if not isinstance(metadata,dict):raise ValueError('路线metadata必须为dict')
+        managed={'schema_version','route_id','started_at','status','frames_seen','frames_written',
+                 'dropped_frames','image_bytes','image_budget_exceeded','writer_error'}
+        conflict=managed.intersection(metadata)
+        if conflict:raise ValueError('路线metadata不能覆盖记录器字段：'+','.join(sorted(conflict)))
         self.run_dir = Path(run_dir).resolve()
         self.route_id = clean_id('route_' + str(metadata.get('route_index', 'unknown')) + '_rep' + str(metadata.get('repetition', 0)) + '_' + str(os.getpid()) + '_' + uuid.uuid4().hex[:6])
         self.path = self.run_dir / 'routes' / self.route_id
@@ -283,29 +288,46 @@ def route_trajectory(path,modified_ns):
     finally:conn.close()
 
 class EvaluationRecorder:
-    """在b2d-show.sh run环境内按episode/路线开始、记录、结束。"""
+    '''自定义测评的路线记录入口，在run包装进程内使用。
+
+    每个实例串行管理一条活动路线；record返回是否已入队，end_route发布原框架终态。
+    相机输入为uint8 RGB(H,W,3)，预测和语言为已计算出的公开JSON，不在此加载模型。
+    '''
     def __init__(self):
         directory=os.environ.get('E2E_SHOW_RUN_DIR')
         if not directory:raise RuntimeError('请通过 b2d-show.sh run -- 原命令 启动SDK进程')
         self.run_dir=Path(directory).resolve()
         self.run=json.loads((self.run_dir/'run.json').read_text());self.route=None
     def start_route(self, metadata, map_data=None):
+        '''开始一次尝试并返回route_id；metadata是逻辑路线名、索引、相机等dict。
+
+        同条路线重试保持route_name；map_data可选，使用与pose一致的world米制坐标。
+        '''
         if self.route is not None:raise RuntimeError('先结束上一条路线')
         self.route=RouteRecorder(self.run_dir,metadata,self.run['config']['capture'])
         if map_data is not None:atomic_json(self.route.path/'map.json',map_data)
         return self.route.route_id
     def record(self, frame, images=None):
-        """frame包含真实frame/time/pose/control等；images为sensor_id→(frame,uint8 RGB HWC)。"""
+        '''记录一次实际动作；frame含carla_frame/sim_time及可选pose/control/公开输出。
+
+        images为sensor_id→(源帧号, uint8 RGB(H,W,3))。True只代表入队，False保留drop与序号间隙。
+        '''
         if self.route is None:raise RuntimeError('先调用start_route')
         if not isinstance(frame,dict):raise ValueError('frame必须为dict')
         if frame.get('prediction') is not None:
             from .sdk import prediction_snapshot
             frame=dict(frame,prediction=prediction_snapshot(frame['prediction']))
+        if frame.get('vl') is not None:
+            from .sdk import vl_snapshot
+            # 与自动接入的publish_vl使用同一校验，错误消息不进入后台写入线程。
+            frame=dict(frame,vl=vl_snapshot(frame['vl']))
         # VL字段放frame.vl：instruction、question、answer、reasoning_nodes、action等。
         return self.route.submit(frame,images)
     def end_route(self,result):
+        '''等待有界落盘并保存原框架result dict；不根据进程退出猜测驾驶成功。'''
         if self.route:self.route.close(result);self.route=None
     def close(self):
+        '''释放尚未结束的路线，按中断封存；重复调用无副作用。'''
         if self.route:self.route.close();self.route=None
 
 

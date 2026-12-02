@@ -10,9 +10,10 @@ test('VL extension receives attachment provenance and an immutable route-scoped 
  const helper=source.match(/function publicFrameDetail\([\s\S]*?\n\}/)[0];
  const context={JSON};vm.createContext(context);vm.runInContext(helper+';this.build=publicFrameDetail;',context);
  const frame={seq:1,carla_frame:101,vl_attached:true,vl_attachment_provenance:{source:'native.jsonl',sha256:'abc'},vl:{answer:'actual output',clock_domain:'agent_step',source_frame:7}};
- const detail=context.build(frame,{run:'task_a',route:'route_a',routes:[{route_id:'route_a',status:'ended'}],live:false});
+ const detail=context.build(frame,{run:'task_a',route:'route_a',routes:[{route_id:'route_a',status:'ended',worker_id:'worker_a'}],live:false});
  frame.vl.answer='later mutation';frame.vl_attachment_provenance.source='changed';
  assert.equal(detail.route_status,'ended');assert.equal(detail.vl_attached,true);
+ assert.equal(detail.worker_id,'worker_a','公开快照保留真实路线所属worker，供阶段匹配');
  assert.equal(detail.vl_attachment_provenance.source,'native.jsonl');
  assert.equal(detail.vl.answer,'actual output');assert.equal(detail.vl.clock_domain,'agent_step');
  assert.equal(detail.vl.source_frame,7);assert.equal(detail.carla_frame,101);
@@ -273,6 +274,9 @@ test('task reset disables exports and removes previous task provenance tooltips'
  vm.createContext(context);vm.runInContext(source.slice(begin,end)+';resetObservation();',context);
  for(const id of ['exportBtn','saveTaskBtn','rawBtn'])assert.equal(node(id).disabled,true,id);
  for(const id of ['sensorName','navigationLabel','usageSummary'])assert.equal(node(id).title,'',id);
+ assert.equal(node('benchmarkKind').textContent,'—','新任务加载时不能保留上一任务类型');
+ assert.equal(node('storageValue').textContent,'—','新任务加载时不能保留上一任务容量');
+ assert.equal(node('runSelect').title,'new_task','任务选择器提示必须与当前任务一致');
 });
 
 test('empty resource data clears GPU choices and provenance from the previous task',()=>{

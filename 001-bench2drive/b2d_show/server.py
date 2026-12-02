@@ -286,6 +286,10 @@ class Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError):
             pass
 
+        except Exception as exc:
+            # 与GET保持一致：意外错误返回结构化500，避免调用方只得到连接中断。
+            self.respond({'error': type(exc).__name__ + ': ' + str(exc)}, 500)
+
     def file(self, path, download=False,download_name=None):
         size = path.stat().st_size; start, end = 0, size - 1
         range_header = self.headers.get('Range', '')

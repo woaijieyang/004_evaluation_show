@@ -4,8 +4,9 @@ const state={run:null,runInfo:null,route:null,routes:[],frames:[],map:{roads:[],
 let pollBusy=false,lastVlRefresh=0;
 function publicFrameDetail(frame,selection){
  // 扩展只收到独立公开快照，保留来源时钟与历史附件标记，不暴露核心可变state。
+ const route=selection.routes.find(r=>r.route_id===selection.route);
  const detail={run_id:selection.run,route_id:selection.route,
-  route_status:selection.routes.find(r=>r.route_id===selection.route)?.status,
+  route_status:route?.status,worker_id:route?.worker_id,
   seq:frame.seq,carla_frame:frame.carla_frame,live:selection.live,
   vl_is_reused:frame.vl_is_reused,vl_recorded_carla_frame:frame.vl_recorded_carla_frame,
   vl_attached:frame.vl_attached,vl_attachment_provenance:frame.vl_attachment_provenance,
@@ -101,7 +102,8 @@ async function chooseRun(id){
 }
 
 function resetObservation(){
- if(typeof window.dispatchEvent==='function'&&typeof window.CustomEvent==='function')window.dispatchEvent(new window.CustomEvent('e2e-show-frame',{detail:{run_id:state.run,route_id:state.route,vl:null}}));
+ if(typeof window.dispatchEvent==='function'&&typeof window.CustomEvent==='function')window.dispatchEvent(new window.CustomEvent('e2e-show-frame',{detail:{run_id:state.run,route_id:state.route,vl:null,loading:true}}));
+ if(!state.runInfo){$('benchmarkKind').textContent='—';$('storageValue').textContent='—';$('benchmark').textContent='Benchmark';}
  state.sensorSpecs={};state.bevStatus=null;state.cameraRetry=false;
  for(const id of ['exportBtn','saveTaskBtn','rawBtn','playBtn','prevBtn','nextBtn','liveBtn'])$(id).disabled=true;
  for(const id of ['routeTitle','routeSubtitle','sensorName','navigationLabel','cameraMeta','bevFrame','usageSummary','predictionSource','predictionNote','modelAction','alignment','provenance'])$(id).title='';
@@ -110,7 +112,7 @@ function resetObservation(){
  const pending=state.routes.find(route=>route.route_id===state.route);
  $('routeTitle').textContent=pending?routePresentation(pending).label:'正在加载测评';
  $('routeSubtitle').textContent='正在加载观测与路线信息';
- $('taskIdentity').textContent=state.run||'—';$('routeWorker').textContent=pending?.worker_id||'—';
+ $('taskIdentity').textContent=state.run||'—';$('routeWorker').textContent=pending?.worker_id||'—';$('runSelect').title=state.run||'';
  for(const id of ['heroImage','bevImage']){$(id).hidden=true;$(id).removeAttribute('src');}
  $('cameraEmpty').hidden=false;$('bevEmpty').hidden=false;$('sensorSelect').innerHTML='';$('sensorSelect').disabled=true;$('sensorSlider').disabled=true;$('sensorSlider').max=1;$('sensorSlider').value=1;$('sensorPosition').textContent='—';
  $('cameraStrip').dataset.signature='';

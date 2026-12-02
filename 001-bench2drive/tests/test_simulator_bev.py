@@ -2,6 +2,37 @@
 import sys
 from types import SimpleNamespace
 import numpy as np
+import pytest
+
+
+@pytest.mark.parametrize('key,value',[('width',50000),('height',True),('image_hz',0),('height_m',float('nan')),('fov',180)])
+def test_observer_invalid_configuration_fails_before_accessing_world(monkeypatch,key,value):
+    from b2d_show.simulator import SimulatorBEV
+    monkeypatch.setitem(sys.modules,'carla',SimpleNamespace())
+    def unexpected():pytest.fail('非法相机配置不应访问模拟器或申请渲染资源')
+    world=SimpleNamespace(get_blueprint_library=unexpected)
+    config={'width':1024,'height':1024,'height_m':50,'fov':70,'image_hz':4,key:value}
+    with pytest.raises(ValueError):SimulatorBEV(world,object(),config)
+
+
+def test_disabled_observer_does_not_access_world_or_carla():
+    from b2d_show.simulator import SimulatorBEV
+    observer=SimulatorBEV(None,None,{'enabled':False})
+    assert observer.sensor is None and observer.sample(10) is None
+    observer.close();observer.close()
+
+
+def test_partial_observer_configuration_uses_shared_safe_defaults(monkeypatch):
+    from b2d_show.simulator import SimulatorBEV
+    attributes={}
+    sensor=SimpleNamespace(is_alive=True,listen=lambda callback:None,stop=lambda:None)
+    sensor.destroy=lambda:setattr(sensor,'is_alive',False)
+    bp=SimpleNamespace(set_attribute=lambda k,v:attributes.update({k:v}),has_attribute=lambda _:False)
+    world=SimpleNamespace(get_blueprint_library=lambda:SimpleNamespace(find=lambda _:bp),spawn_actor=lambda *a,**k:sensor)
+    monkeypatch.setitem(sys.modules,'carla',SimpleNamespace(Location=lambda **k:k,Rotation=lambda **k:k,Transform=lambda *a:a))
+    observer=SimulatorBEV(world,object(),{'image_hz':2})
+    assert observer.spec['width']==1024 and attributes['sensor_tick']=='0.5'
+    observer.close()
 
 
 def test_observer_never_ticks_or_writes_agent_packet(monkeypatch):

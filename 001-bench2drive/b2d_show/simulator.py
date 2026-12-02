@@ -7,7 +7,7 @@ from functools import lru_cache
 from pathlib import Path
 from collections import deque
 import threading
-from .common import within
+from .common import within,normalize_simulator_bev
 
 
 class SimulatorBEV:
@@ -19,8 +19,8 @@ class SimulatorBEV:
     '''
     sensor_id='simulator_top_down'
 
-    def __init__(self,world,ego,config):
-        import carla
+    def __init__(self,world,ego,config=None):
+        config=normalize_simulator_bev({} if config is None else config)
         self._lock=threading.Lock()
         self._frames=deque(maxlen=4)
         self._last_written=-1
@@ -30,6 +30,9 @@ class SimulatorBEV:
                    'source':'CARLA dedicated observer','x':0.,'y':0.,'z':float(config['height_m']),
                    'pitch':-90.,'yaw':0.,'roll':0.,'width':int(config['width']),
                    'height':int(config['height']),'fov':float(config['fov'])}
+        if not config['enabled']:return
+        # 先校验预算与开关，再导入CARLA或申请相机渲染资源。
+        import carla
         blueprint=world.get_blueprint_library().find('sensor.camera.rgb')
         for key,value in {'image_size_x':self.spec['width'],'image_size_y':self.spec['height'],
                           'fov':self.spec['fov'],'sensor_tick':1./float(config['image_hz'])}.items():

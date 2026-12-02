@@ -5,15 +5,31 @@
   const text=(id,value)=>{const n=byId(id);if(n)n.textContent=value??'—';};
   const asText=value=>typeof value==='string'?value:JSON.stringify(value,null,2);
   function answer(data){
-    text('decisionQuestion',data.question||snapshot?.vl?.question||snapshot?.vl?.instruction||'该决策没有发布文本问题。');
-    text('decisionAnswer',data.answer==null?'当前分支没有生成语言。':asText(data.answer));
+    const question=asText(data.question||snapshot?.vl?.question||snapshot?.vl?.instruction||'').trim();
+    const output=data.answer==null?'':asText(data.answer).trim();
+    const vl=snapshot?.vl;
+    const direct=vl?.gate?.activated===false||vl?.language_generated===false;
+    text('decisionQuestion',question);text('decisionAnswer',output);
+    byId('decisionQuestionBox').hidden=!question;
+    byId('decisionAnswerBox').hidden=!output;
+    byId('decisionBody').dataset.single=String(!question||!output);
+    byId('decisionBody').hidden=!question&&!output;
+    const note=byId('decisionDirectNote');note.hidden=Boolean(question||output||!vl||!Object.keys(vl).length);
+    note.textContent=direct?'当前为直接动作分支，未生成语言；车辆控制见上方动作栏。':'本动作未发布文本问题或回答；数据来源与其他公开字段可在下方展开查看。';
     byId('decisionAnswerBox').dataset.reference=String(data.gt_reference===true);
     text('decisionAnswerType',data.gt_reference?'Benchmark reference · GT替代':'公开输出');
     text('decisionLatency',typeof data.latency_ms==='number'?data.latency_ms.toFixed(1)+' ms':'—');
-    text('decisionLatencyScope',data.latency_scope||'所选节点未单独记录耗时');
+    const scope=data.latency_scope;
+    const scopes=new Map([['gate_mlp_only_cuda_synchronized','仅 gate MLP · CUDA 同步计时'],
+      ['question_to_answer','问答请求：问题发出 → 回答返回'],
+      ['所选节点 question_to_answer','所选节点问答请求耗时'],
+      ['所选节点 question_to_answer 合计','所选节点问答请求耗时合计']]);
+    text('decisionLatencyScope',scopes.get(scope)||scope||'所选节点未单独记录耗时');
+    byId('decisionLatencyScope').title=scope||'';
   }
   function render(detail){
     snapshot=detail;const vl=detail?.vl;const present=vl&&Object.keys(vl).length>0;
+    if(detail?.loading)text('workPhase','正在加载当前任务与观测');
     const context=(detail?.run_id||'')+'/'+(detail?.route_id||'');
     if(context!==selectionContext){selectionContext=context;selectedNode=null;}
     document.querySelector('.decisionPanel').dataset.empty=String(!present);
@@ -24,7 +40,8 @@
     const proof=detail?.vl_attachment_provenance;
     text('decisionSource',(vl?.source||'本动作未发布；可通过SDK或框架adapter接入')+
       (proof?'\n原生文件：'+proof.source+'\nSHA256：'+proof.sha256+'\n对齐依据：'+proof.alignment:''));
-    text('decisionGate',gate?'p='+(gate.score??'—')+' · threshold='+(gate.threshold??'—'):'本方法未发布gate');
+    const probability=value=>typeof value==='number'&&Number.isFinite(value)?value.toFixed(3):'—';
+    text('decisionGate',gate?'p='+probability(gate.score)+' · threshold='+probability(gate.threshold):'本方法未发布gate');
     const chain=byId('decisionChain');chain.replaceChildren();
     const nodes=vl?.pipeline?.nodes||[],answers=vl?.reasoning_nodes;
     if(!nodes.length){
@@ -62,7 +79,7 @@
   let progressRequest=false;
   async function progress(){
     if(window.E2E_OFFLINE){text('workPhase','离线回放');return;}
-    if(progressRequest||!snapshot?.run_id||document.hidden)return;
+    if(progressRequest||!snapshot?.run_id||snapshot.loading||document.hidden)return;
     if(snapshot.route_status&&!['starting','running'].includes(snapshot.route_status)){
       text('workPhase','当前路线已封存 · 可回放已记录动作');return;
     }
@@ -76,7 +93,9 @@
       const active=data.workers.filter(w=>w.process_alive);
       if(!active.length){text('workPhase','任务进程已结束 · 可回放已记录动作');return;}
       if(snapshot.live===false){text('workPhase','历史回放 · 后台任务仍在执行');return;}
-      const current=active.find(w=>w.progress.route_id===route)||active.find(w=>!w.progress.route_id);
+      const worker=snapshot.worker_id;
+      const current=active.find(w=>w.progress.route_id===route&&(!worker||w.worker_id===worker))||
+        active.find(w=>!w.progress.route_id&&(worker?w.worker_id===worker:active.length===1));
       if(!current){text('workPhase','所选路线暂无活动阶段 · 其他路线仍在运行');return;}
       const p=current.progress;
       const age=p.status==='running'&&current.seconds_since_update!=null?' · '+Math.floor(current.seconds_since_update)+' 秒':'';

@@ -3,6 +3,7 @@ import argparse
 import ast
 import datetime
 import json
+import math
 import os
 from pathlib import Path
 import shutil
@@ -83,6 +84,18 @@ def execute(args,config):
     command=list(args.command)
     if command and command[0]=='--':command.pop(0)
     if not command:raise ValueError('run后必须用 -- 指定原测评命令')
+    # 参数错误必须在启动服务、创建任务目录或派发原命令之前报告。
+    timeout=getattr(args,'timeout_seconds',0)
+    if isinstance(timeout,bool) or not isinstance(timeout,(int,float)) or not math.isfinite(timeout) or timeout<0:
+        raise ValueError('timeout-seconds必须为有限非负秒数；0表示不设置诊断截断')
+    gpu=getattr(args,'simulator_gpu',None)
+    if gpu is not None and (type(gpu) is not int or gpu<0):
+        raise ValueError('simulator GPU必须为非负整数')
+    user_adapter=getattr(args,'adapter',None)
+    if user_adapter:
+        candidate=Path(user_adapter)
+        adapter=(candidate if candidate.is_absolute() else HOME/candidate).resolve()
+        if not adapter.is_file():raise FileNotFoundError(adapter)
     result=doctor(config,args.profile)
     if not result['ready']:raise RuntimeError('接入前检查未通过：'+json.dumps(result,ensure_ascii=False))
     ensure_server(config)
@@ -102,7 +115,6 @@ def execute(args,config):
                'PYTHONPATH':str(CORE_HOME/'bootstrap')+os.pathsep+str(HOME)+(os.pathsep+os.environ['PYTHONPATH'] if os.environ.get('PYTHONPATH') else '')}
     # GPU属于worker运行资源，不进入任务身份；不同GPU仍归并到同一测评任务。
     if getattr(args,'simulator_gpu',None) is not None:
-        if args.simulator_gpu<0:raise ValueError('simulator GPU必须为非负整数')
         child_env['E2E_SHOW_SIMULATOR_GPU']=str(args.simulator_gpu)
     adapters=[]
     for value in [meta['profile'].get('capture_adapter'),getattr(args,'adapter',None)]:
