@@ -11,18 +11,24 @@ function cameraAssets(){
  // 固定sensor ID顺序，让视角滑条在不同动作之间保持稳定。
  return [...(state.frame?.display_images||[])].filter(a=>!isBev(a)).sort((a,b)=>String(a.sensor_id).localeCompare(String(b.sensor_id),'en'));
 }
+const pendingImages={};
+function viewImage(role,url){
+ if(pendingImages[role]?.showUrl===url)return pendingImages[role];
+ if(pendingImages[role]){pendingImages[role].cancelDecode?.();pendingImages[role].src='';}
+ const image=new Image();image.showUrl=url;image.src=url;pendingImages[role]=image;return image;
+}
 async function decodeImage(image){
  let timer;
- try{await Promise.race([image.decode(),new Promise((_resolve,reject)=>{timer=setTimeout(()=>reject(new Error('图像加载超时')),8000);})]);return true;}
+ try{await Promise.race([image.decode(),new Promise((_resolve,reject)=>{image.cancelDecode=()=>reject(new Error('已切换图像'));timer=setTimeout(()=>reject(new Error('图像加载超时')),8000);})]);return true;}
  catch{return false;}
- finally{clearTimeout(timer);}
+ finally{clearTimeout(timer);image.cancelDecode=null;}
 }
 async function renderCameras(generation){
  const images=cameraAssets(),bev=(state.frame?.display_images||[]).find(isBev),displayedSeq=state.frame?.seq;
  state.cameraRetry=false;
  // 现有BEV相机与本车GT红框保持原样；模型内部BEV不属于这里的必需输入。
  if(bev){
-  const view=new Image();view.src=assetUrl(bev,true);
+  const view=viewImage('bev',assetUrl(bev,true));
   const loaded=await decodeImage(view);
   if(generation!==state.generation||displayedSeq!==state.frame?.seq)return;
   if(!loaded){state.cameraRetry=true;$('bevImage').hidden=true;$('bevEmpty').hidden=false;$('bevFrame').textContent='模拟器俯视图加载失败，正在重试';}
@@ -45,7 +51,7 @@ async function renderCameras(generation){
  slider.value=index+1;slider.title=images.map((a,i)=>(i+1)+'. '+cameraLabel(a)).join('\n');select.value=asset.sensor_id;
  $('sensorPosition').textContent=(index+1)+' / '+images.length;$('sensorName').textContent=cameraLabel(asset);
  $('sensorName').title=JSON.stringify(state.sensorSpecs?.[asset.sensor_id]||{});
- const image=new Image();image.src=assetUrl(asset);
+ const image=viewImage('main',assetUrl(asset));
  const loaded=await decodeImage(image);
  if(!loaded){
   if(generation===state.generation&&asset.sensor_id===state.sensor&&displayedSeq===state.frame?.seq){state.cameraRetry=true;$('heroImage').hidden=true;$('cameraEmpty').hidden=false;$('cameraMeta').textContent='相机图像加载失败，正在重试 · '+asset.sensor_id;}
@@ -57,9 +63,9 @@ async function renderCameras(generation){
  $('cameraMeta').textContent=asset.seq===state.frame.seq?'观测与记录对应 · '+asset.width+' × '+asset.height:'复用已采集观测 seq '+asset.seq+' · 当前 seq '+state.frame.seq;
  $('cameraMeta').title=$('cameraMeta').textContent;
 }
-function context(id){const canvas=$(id),rect=canvas.getBoundingClientRect(),ratio=devicePixelRatio||1;if(!rect.width||!rect.height)return null;const w=Math.floor(rect.width),h=Math.floor(rect.height);if(canvas.width!==w*ratio||canvas.height!==h*ratio){canvas.width=w*ratio;canvas.height=h*ratio;}const c=canvas.getContext('2d');c.setTransform(ratio,0,0,ratio,0,0);c.clearRect(0,0,w,h);return {c,w,h};}
+function context(id){const canvas=$(id),rect=canvas.getBoundingClientRect(),ratio=Math.min(2,devicePixelRatio||1);if(!rect.width||!rect.height)return null;const w=Math.floor(rect.width),h=Math.floor(rect.height);if(canvas.width!==w*ratio||canvas.height!==h*ratio){canvas.width=w*ratio;canvas.height=h*ratio;}const c=canvas.getContext('2d');c.setTransform(ratio,0,0,ratio,0,0);c.clearRect(0,0,w,h);return {c,w,h};}
 function path(c,points,xy,color,width,dashed=false){if(points.length<2)return;c.beginPath();c.setLineDash(dashed?[5,6]:[]);points.forEach((p,i)=>{const [x,y]=xy(p);i?c.lineTo(x,y):c.moveTo(x,y);});c.strokeStyle=color;c.lineWidth=width;c.lineCap='round';c.lineJoin='round';c.stroke();c.setLineDash([]);}
-function drawMap(){const view=context('mapCanvas');if(!view)return;const {c,w,h}=view;c.fillStyle='#fcfdfe';c.fillRect(0,0,w,h);const ref=(state.map.reference_route||[]).map(x=>x.xyz),trajectory=state.frames.slice(0,state.index+1).filter(f=>f.pose).map(f=>f.pose.xyz),ego=state.frame?.pose;let center=[0,0],span=80/state.zoom;
+function drawMap(){const view=context('mapCanvas');if(!view)return;const {c,w,h}=view;c.fillStyle='#fcfdfe';c.fillRect(0,0,w,h);const ref=(state.map.reference_route||[]).map(x=>x.xyz),trajectory=state.trajectory?state.trajectory.filter(f=>f.seq<=(state.frame?.seq??-1)).map(f=>f.xyz):state.frames.slice(0,state.index+1).filter(f=>f.pose).map(f=>f.pose.xyz),ego=state.frame?.pose;let center=[0,0],span=80/state.zoom;
  if(state.follow&&ego)center=ego.xyz;
  else{const pts=ref.length?ref:trajectory;if(pts.length){const xs=pts.map(p=>p[0]),ys=pts.map(p=>p[1]);center=[(Math.min(...xs)+Math.max(...xs))/2,(Math.min(...ys)+Math.max(...ys))/2];span=Math.max(40,Math.max(...xs)-Math.min(...xs),Math.max(...ys)-Math.min(...ys))*1.35/state.zoom;}}
  center=[center[0]+state.pan[0],center[1]+state.pan[1]];const scale=Math.min(w,h)/span,xy=p=>[w/2+(p[0]-center[0])*scale,h/2+(p[1]-center[1])*scale];

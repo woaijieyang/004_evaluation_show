@@ -12,3 +12,4 @@ dialog{border:1px solid #bfc7d3;border-radius:14px;max-width:680px;width:calc(10
 @media(prefers-reduced-motion:reduce){*{transition:none!important;scroll-behavior:auto!important}}
 /* 相机名称来自本次Agent配置；长ID可选取，保持三栏边界。 */
 .cameraSelectorLabels select{min-width:0;max-width:72%;flex:1;font-size:14px;padding:5px 8px}.sensorLabel{max-width:72%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#policyDialog{width:min(680px,calc(100vw - 32px));font-size:14px}#policyDialog>p{line-height:1.7}#policyDialog fieldset{margin:18px 0 14px;padding:10px 16px 13px;border:1px solid #d9e0e9;border-radius:10px;background:#f5f7fa}#policyDialog legend{padding:0 6px;font-weight:600;color:#48586b}#policyDialog .policyCheck{gap:9px;min-height:30px}#policyDialog input[type=checkbox]{accent-color:#2879e8;width:16px;height:16px}#policyDialog .footnote{font-size:13px;margin-bottom:14px}#policyReceipt{margin-left:12px;color:#406853}

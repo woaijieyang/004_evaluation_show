@@ -13,6 +13,31 @@ from .simulator import is_bev, bev_image, asset_overlay, bev_png, sensor_spec, c
 DEFAULT_VIDEO_LAYOUT={'main_sensor':'CAM_FRONT','bev_sensor':'bev','include_other_cameras':False,'include_world_map':False,'include_model_prediction':False,'include_controls':True}
 from .common import PRESENTATION_VERSION
 
+def resident_mb(pid='self'):
+    '''Linux当前RSS；查看器与本次ffmpeg分别计数，不读取其他任务内存。'''
+    try:
+        for line in Path('/proc',str(pid),'status').read_text().splitlines():
+            if line.startswith('VmRSS:'):return int(line.split()[1])/1024
+    except FileNotFoundError:pass
+    return 0
+
+
+class ExportBudget:
+    '''导出资源边界。内存压力时清理工具自己的展示缓存，仍超额则中止派生导出。'''
+    def __init__(self,state,limits=None):
+        self.state=state;self.limits={'process_rss_mb':512,'archive_entries':100000,**(limits or {})}
+    def check(self,ffmpeg=None):
+        total=resident_mb()+resident_mb(ffmpeg.pid) if ffmpeg else resident_mb()
+        self.state['observed_peak_rss_mb']=round(max(total,self.state.get('observed_peak_rss_mb',0)),2)
+        self.state['rss_budget_mb']=self.limits['process_rss_mb']
+        if total>self.limits['process_rss_mb']:
+            from .simulator import _cached_png
+            from .storage import route_trajectory
+            import gc
+            _cached_png.cache_clear();route_trajectory.cache_clear();gc.collect()
+            total=resident_mb()+(resident_mb(ffmpeg.pid) if ffmpeg else 0)
+            if total>self.limits['process_rss_mb']:
+                raise MemoryError('导出RSS超过%s MiB预算，已停止本次派生导出；原始记录保留'%self.limits['process_rss_mb'])
 
 def viewer_fingerprint():
     '''界面、资源板块与BEV绘制逻辑任一更新，旧离线包均应重新生成。'''
@@ -32,41 +57,51 @@ def archive_source_fingerprint(run_dir):
         for name in ['result.json','map.json']:
             source=path.parent/name
             if source.is_file():digest.update(source.read_bytes())
-    for source in sorted(Path(run_dir).glob('vl_events_*.jsonl')):digest.update(source.read_bytes())
+    for source in sorted(Path(run_dir).glob('vl_events_*.jsonl')):
+        stat=source.stat();digest.update((source.name+':'+str(stat.st_size)+':'+str(stat.st_mtime_ns)).encode())
     return digest.hexdigest()
 
 def normalize_video_layout(value=None):
+    if value is not None and not isinstance(value,dict):raise ValueError('视频布局必须为JSON对象')
     result=dict(DEFAULT_VIDEO_LAYOUT)
     for key,item in (value or {}).items():
         if key not in result:raise ValueError('未知视频布局字段：'+key)
         if key.startswith('include_') and type(item) is not bool:raise ValueError(key+'必须是bool')
-        if key.endswith('_sensor') and (not isinstance(item,str) or len(item)>80):raise ValueError(key+'必须是sensor ID字符串')
+        if key.endswith('_sensor') and (not isinstance(item,str) or not item.strip() or len(item)>80):raise ValueError(key+'必须是非空sensor ID字符串，最长80字符')
         result[key]=item
     return result
 
-def export_video(route,layout=None):
+def export_video(route,layout=None,limits=None):
     from PIL import Image, ImageDraw, ImageFont
     route=Path(route).resolve(); output=route/'video';output.mkdir(exist_ok=True)
     layout=normalize_video_layout(layout)
     state={'status':'running','started_at':now(),'frames':0,'layout':layout,'presentation_version':PRESENTATION_VERSION,'timing':'recorded simulation time; repeated visual states are explicit frame holds'}
+    budget=ExportBudget(state,limits)
     atomic_json(output/'export.json',state)
     tmp=output/'replay.partial.mp4'
-    ff=None
+    ff=None;conn=None;error_log=None
     try:
+        budget.check()
         if not shutil.which('ffmpeg'):raise RuntimeError('ffmpeg不可用')
         conn=connect_route(route)
-        rows=conn.execute('SELECT payload FROM frames ORDER BY seq').fetchall()
+        first=conn.execute('SELECT payload FROM frames ORDER BY seq LIMIT 1').fetchone()
+        last=conn.execute('SELECT sim_time FROM frames ORDER BY seq DESC LIMIT 1').fetchone()
         metadata=json.loads((route/'route.json').read_text())
-        assets=[dict(x,camera=camera_description(x['sensor_id'],sensor_spec(metadata,x['sensor_id']))) for x in conn.execute('SELECT * FROM assets ORDER BY seq,id')];conn.close()
-        frames=[json.loads(r[0]) for r in rows]
-        if not frames or not assets:raise ValueError('没有真实观测图像可导出')
+        if first is None or not conn.execute('SELECT 1 FROM assets LIMIT 1').fetchone():raise ValueError('没有真实观测图像可导出')
+        frames=iter(conn.execute('SELECT payload FROM frames ORDER BY seq'))
+        frame=json.loads(next(frames)[0]);next_row=next(frames,None);next_frame=json.loads(next_row[0]) if next_row else None
+        assets=iter(conn.execute('SELECT * FROM assets ORDER BY seq,id'));next_asset=next(assets,None)
+        from .storage import trajectory_samples
+        trail=trajectory_samples(conn)
+
         roads=json.loads((route/'map.json').read_text()) if (route/'map.json').exists() else {'roads':[],'reference_route':[]}
         fontfile=next((p for p in [Path('/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf'),Path('/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf')] if p.exists()),None)
         font=ImageFont.truetype(str(fontfile),17) if fontfile else ImageFont.load_default()
         big=ImageFont.truetype(str(fontfile),25) if fontfile else font
-        fps=10;start=frames[0]['sim_time'];duration=max(.1,frames[-1]['sim_time']-start)
+        fps=10;start=frame['sim_time'];duration=max(.1,last[0]-start)
         total=int(math.ceil(duration*fps))+1
-        ff=subprocess.Popen(['ffmpeg','-nostdin','-hide_banner','-loglevel','error','-y','-f','rawvideo','-pix_fmt','rgb24','-s','1280x720','-r',str(fps),'-i','-','-an','-c:v','libx264','-threads','2','-preset','veryfast','-crf','22','-pix_fmt','yuv420p','-movflags','+faststart',str(tmp)],stdin=subprocess.PIPE,stderr=(output/'ffmpeg.log').open('wb'))
+        error_log=(output/'ffmpeg.log').open('wb')
+        ff=subprocess.Popen(['ffmpeg','-nostdin','-hide_banner','-loglevel','error','-y','-f','rawvideo','-pix_fmt','rgb24','-s','1280x720','-r',str(fps),'-i','-','-an','-c:v','libx264','-threads','2','-preset','veryfast','-crf','22','-pix_fmt','yuv420p','-movflags','+faststart',str(tmp)],stdin=subprocess.PIPE,stderr=error_log)
         def scalar(value,digits=3,signed=False):
             if type(value) not in [int,float] or not math.isfinite(value):return 'N/A'
             return format(value,('+' if signed else '')+'.'+str(digits)+'f')
@@ -81,7 +116,7 @@ def export_video(route,layout=None):
         def geometry_panel(w,h,frame,index,kind):
             image=Image.new('RGB',(w,h),'white');draw=ImageDraw.Draw(image)
             if kind=='map':
-                coords=[r['xyz'] for r in roads.get('reference_route',[])];actual=[f['pose']['xyz'] for f in frames[:index+1] if f.get('pose')];points=coords+actual
+                coords=[r['xyz'] for r in roads.get('reference_route',[])];actual=[p['xyz'] for p in trail if p['seq']<=frame['seq']];points=coords+actual
                 if not points:return image
                 xs=[p[0] for p in points];ys=[p[1] for p in points];cx=(min(xs)+max(xs))/2;cy=(min(ys)+max(ys))/2;span=max(max(xs)-min(xs),max(ys)-min(ys),40)+20;scale=min(w,h)/span
                 def xy(p):return (w/2+(p[0]-cx)*scale,h/2+(p[1]-cy)*scale)
@@ -97,13 +132,14 @@ def export_video(route,layout=None):
                 for i,path in enumerate(paths):
                     if len(path['points'])>1:draw.line([xy(p) for p in path['points']],fill=['#e78749','#008f85','#6089c7'][i%3],width=3)
             return image
-        idx=0;ai=0;current_assets={};trajectory=[]
+        idx=0;current_assets={}
         for number in range(total):
             at=start+number/fps
-            while idx+1<len(frames) and frames[idx+1]['sim_time']<=at:idx+=1
-            frame=frames[idx]
-            while ai<len(assets) and assets[ai]['seq']<=frame['seq']:
-                current_assets[assets[ai]['sensor_id']]=assets[ai];ai+=1
+            while next_frame and next_frame['sim_time']<=at:
+                frame=next_frame;idx+=1;next_row=next(frames,None);next_frame=json.loads(next_row[0]) if next_row else None
+            while next_asset and next_asset['seq']<=frame['seq']:
+                asset=dict(next_asset);asset['camera']=camera_description(asset['sensor_id'],sensor_spec(metadata,asset['sensor_id']))
+                current_assets[asset['sensor_id']]=asset;next_asset=next(assets,None)
             canvas=Image.new('RGB',(1280,720),'#edf2f6');d=ImageDraw.Draw(canvas)
             d.rectangle((0,0,1280,70),fill='#102333');d.text((24,20),'E2E-AD / RECORDED EVALUATION',font=big,fill='white')
             d.text((800,25),'Frame %s  |  Sim %.2fs' % (frame.get('carla_frame'),frame['sim_time']-start),font=font,fill='#b8d7ea')
@@ -127,7 +163,7 @@ def export_video(route,layout=None):
             if layout['include_controls']:d.text((22,646),values,font=big,fill='white')
             d.text((22,686),'Action %s | Recorded observations only | %s' % (frame.get('action_index',frame['seq']+1),route.name),font=font,fill='#b8d7ea')
             ff.stdin.write(canvas.tobytes())
-            if number%30==0:state.update(frames=number,total_frames=total);atomic_json(output/'export.json',state)
+            if number%30==0:budget.check(ff);state.update(frames=number,total_frames=total);atomic_json(output/'export.json',state)
         ff.stdin.close();code=ff.wait(timeout=120)
         if code:raise RuntimeError('ffmpeg退出码 '+str(code))
         # 完整解码验证后才原子替换正式视频，失败时保留已有正式导出。
@@ -139,11 +175,14 @@ def export_video(route,layout=None):
         if ff and ff.poll() is None:ff.terminate();ff.wait(timeout=10)
         if tmp.exists():tmp.unlink()
         state.update(status='error',error=type(exc).__name__+': '+str(exc),ended_at=now())
+    finally:
+        if conn:conn.close()
+        if error_log:error_log.close()
     atomic_json(output/'export.json',state)
     return state
 
-def export_task_archive(run_dir):
-    """整次任务的离线ZIP：每条路线延迟加载自己的数据，Windows解压后双击HTML即可回放。"""
+def export_task_archive(run_dir,limits=None):
+    """整次任务的离线ZIP：每条路线延迟加载自己的数据，Windows/macOS解压后打开HTML即可回放。"""
     import zipfile
     import os
     import hashlib
@@ -151,21 +190,25 @@ def export_task_archive(run_dir):
     from .storage import read_json,run_info,route_summary,resource_usage
     run_dir=Path(run_dir).resolve();out=run_dir/'exports';out.mkdir(exist_ok=True)
     status={'status':'running','started_at':now(),'routes_written':0}
+    budget=ExportBudget(status,limits)
     atomic_json(out/'archive.json',status);partial=out/'task-replay.partial.zip'
     try:
+        budget.check()
         info=run_info(run_dir)
         if info['process_alive']:raise RuntimeError('整次任务仍在运行，不能封存离线包')
         if info.get('expected_routes') and not info.get('task_complete'):
             raise RuntimeError('整次任务尚未完成：%s/%s条已有官方结果' % (info.get('finished_routes',0),info['expected_routes']))
         routes=[p.parent for p in sorted(run_dir.glob('routes/*/route.json'))]
         summaries=[route_summary(p) for p in routes]
-        vl_events=[]
-        for source in run_dir.glob('vl_events_*.jsonl'):
-            within(run_dir,source,True)
-            for line in source.read_text().splitlines():
-                if line.strip():vl_events.append(json.loads(line))
-        manifest={'run':info,'routes_meta':summaries,'routes':{},'vl_events':vl_events,'resources':resource_usage(run_dir, limit=None),'policy':normalize_retention(read_json(run_dir/'run.json',{}).get('config',{}).get('retention',{})),'offline':True}
-        with zipfile.ZipFile(partial,'w',compression=zipfile.ZIP_DEFLATED,compresslevel=3,allowZip64=True) as archive:
+        from .storage import language_events
+        vl_events=language_events(run_dir)
+        manifest={'run':info,'routes_meta':summaries,'routes':{},'chunks':{},'usage_chunks':{},'vl_events':vl_events[-100:],'resources':resource_usage(run_dir, limit=1),'resource_index':{},'policy':normalize_retention(read_json(run_dir/'run.json',{}).get('config',{}).get('retention',{})),'offline':True}
+        class BoundedArchive(zipfile.ZipFile):
+            # zipfile需要在内存保留中央目录。到达明确边界就报错，绝不截断成“完整包”。
+            def _writecheck(self,zinfo):
+                if len(self.filelist)>=budget.limits['archive_entries']:raise ValueError('离线包超过%s项安全上限，请按任务拆分归档或保留服务器回放'%budget.limits['archive_entries'])
+                return super()._writecheck(zinfo)
+        with BoundedArchive(partial,'w',compression=zipfile.ZIP_DEFLATED,compresslevel=3,allowZip64=True) as archive:
             index=(HOME/'web/index.html').read_text().replace('href="/style.css"','href="style.css"').replace('src="/app.js"','src="app.js"').replace('src="/scene.js"','src="scene.js"').replace('href="/"','href="index.html"')
             index=index.replace('href="/GPU-CPU-usage-record/', 'href="GPU-CPU-usage-record/').replace('src="/GPU-CPU-usage-record/', 'src="GPU-CPU-usage-record/')
             index=index.replace('<script src="app.js">','<script src="task-data.js"></script><script src="app.js">')
@@ -173,33 +216,68 @@ def export_task_archive(run_dir):
             for name in ['app.js','scene.js','style.css']:archive.write(HOME/'web'/name,name)
             for name in ['panel.js','panel.css']:
                 archive.write(HOME/'GPU-CPU-usage-record'/name,'GPU-CPU-usage-record/'+name)
+            # 资源历史也分块；manifest只保留每个worker的最近一条及块索引。
+            for source in sorted(run_dir.glob('workers/*/GPU-CPU-usage-record/samples.jsonl')):
+                worker=source.parent.parent.name;index=[];batch=[]
+                with source.open() as stream:
+                    for line in stream:
+                        try:batch.append(json.loads(line))
+                        except ValueError:continue
+                        if len(batch)==180:
+                            key='usage/'+worker+'/'+str(len(index))+'.js'
+                            archive.writestr(key,'window.E2E_OFFLINE.usage_chunks['+json.dumps(key)+']='+json.dumps(batch,ensure_ascii=True)+';')
+                            index.append(dict(path=key,first=batch[0]['recorded_at'],last=batch[-1]['recorded_at']));batch=[]
+                if batch:
+                    key='usage/'+worker+'/'+str(len(index))+'.js'
+                    archive.writestr(key,'window.E2E_OFFLINE.usage_chunks['+json.dumps(key)+']='+json.dumps(batch,ensure_ascii=True)+';')
+                    index.append(dict(path=key,first=batch[0]['recorded_at'],last=batch[-1]['recorded_at']))
+                manifest['resource_index'][worker]=index
+                archive.write(source,'usage/'+worker+'/samples.jsonl')
+            for source in run_dir.glob('vl_events_*.jsonl'):archive.write(source,'language/'+source.name)
             archive.writestr('task-data.js','window.E2E_OFFLINE='+json.dumps(manifest,ensure_ascii=True)+';\n')
-            archive.writestr('OFFLINE_README.txt','WINDOWS OFFLINE REPLAY\nExtract the entire ZIP, then open index.html (file://) in Edge or Chrome.\nDo not open a preview inside the ZIP or save the server page using Ctrl+S.\nAll routes, actions, camera/BEV views and telemetry are local. No CARLA, Python or server is required.\nOriginal task: '+run_dir.name+'\n')
+            archive.writestr('OFFLINE_README.txt','E2E-AD OFFLINE REPLAY\nExtract the entire ZIP, then open index.html (file://) in Edge or Chrome.\nDo not open a preview inside the ZIP or save the server page using Ctrl+S.\nAll routes, actions, camera/BEV views and telemetry are local. No CARLA, Python or server is required.\nOriginal task: '+run_dir.name+'\n')
             for route,meta in zip(routes,summaries):
-                within(run_dir,route,True);conn=connect_route(route);frames=[];assets=[]
-                if conn:
-                    try:
-                        frames=[json.loads(r[0]) for r in conn.execute('SELECT payload FROM frames ORDER BY seq')]
-                        assets=[dict(r) for r in conn.execute('SELECT * FROM assets ORDER BY seq,id')]
-                    finally:conn.close()
-                available=[]
-                for asset in assets:
-                    path=within(route,route/asset['path'])
-                    if path.is_file():
-                        archive.write(path,'routes/'+route.name+'/'+asset['path'])
-                        displayed = dict(asset,camera=camera_description(asset['sensor_id'],sensor_spec(meta,asset['sensor_id'])))
-                        if displayed['camera']['role']=='simulator_bev':
-                            displayed['raw_path'] = asset['path']
-                            displayed['path'] = str(Path(asset['path']).with_suffix('.bev.png'))
-                            archive.writestr('routes/'+route.name+'/'+displayed['path'], bev_png(route, asset))
-                        available.append(displayed)
-                if frames and not available:raise ValueError('路线图像缓存已过期，无法制作完整离线回放：'+route.name)
-                for frame in frames:frame.setdefault('action_index',frame['seq']+1)
-                data={'map':read_json(route/'map.json',{'roads':[],'reference_route':[]}), 'frames':frames,'assets':available,'summary':meta}
+                within(run_dir,route,True);conn=connect_route(route)
+                if conn is None:continue
+                try:
+                    chunks=[];batch=[];available=[];latest={};size=0
+                    frames=iter(conn.execute('SELECT payload FROM frames ORDER BY seq'))
+                    assets=iter(conn.execute('SELECT * FROM assets ORDER BY seq,id'));pending=next(assets,None)
+                    def flush_chunk():
+                        nonlocal batch,available,size
+                        if not batch:return
+                        budget.check()
+                        key='routes/'+route.name+'/chunk_'+str(len(chunks))+'.js'
+                        data={'frames':batch,'assets':available}
+                        archive.writestr(key,'window.E2E_OFFLINE.chunks['+json.dumps(key)+']='+json.dumps(data,ensure_ascii=True)+';')
+                        chunks.append(dict(path=key,first=batch[0]['seq'],last=batch[-1]['seq']))
+                        batch=[];available=list(latest.values());size=0
+                    for row in frames:
+                        frame=json.loads(row[0]);frame.setdefault('action_index',frame['seq']+1)
+                        encoded=len(row[0].encode())
+                        if batch and (len(batch)>=250 or size+encoded>4*1024**2):flush_chunk()
+                        while pending and pending['seq']<=frame['seq']:
+                            asset=dict(pending);path=within(route,route/asset['path'])
+                            if path.is_file():
+                                archive.write(path,'routes/'+route.name+'/'+asset['path'])
+                                displayed=dict(asset,camera=camera_description(asset['sensor_id'],sensor_spec(meta,asset['sensor_id'])))
+                                if displayed['camera']['role']=='simulator_bev':
+                                    displayed['raw_path']=asset['path'];displayed['path']=str(Path(asset['path']).with_suffix('.bev.png'))
+                                    archive.writestr('routes/'+route.name+'/'+displayed['path'],bev_png(route,asset))
+                                available.append(displayed);latest[asset['sensor_id']]=displayed
+                            pending=next(assets,None)
+                        batch.append(frame);size+=encoded
+                    if (batch or chunks) and not latest:raise ValueError('路线图像缓存已过期，无法制作完整离线回放：'+route.name)
+                    from .storage import trajectory_samples
+                    data={'map':read_json(route/'map.json',{'roads':[],'reference_route':[]}), 'summary':meta,'trajectory':trajectory_samples(conn)}
+                    if chunks:
+                        flush_chunk();data.update(chunks=chunks,frames=[],assets=[])
+                    else:data.update(frames=batch,assets=available)
+                finally:conn.close()
                 assignment='window.E2E_OFFLINE.routes['+json.dumps(route.name)+']='+json.dumps(data,ensure_ascii=True)+';\n'
                 archive.writestr('routes/'+route.name+'/data.js',assignment)
                 if meta.get('export',{}).get('status')=='ready' and (route/'video/replay.mp4').is_file():archive.write(route/'video/replay.mp4','routes/'+route.name+'/replay.mp4')
-                status['routes_written']+=1;atomic_json(out/'archive.json',status)
+                budget.check();status['routes_written']+=1;atomic_json(out/'archive.json',status)
         with zipfile.ZipFile(partial) as archive:
             failure=archive.testzip()
             if failure:raise RuntimeError('ZIP校验失败：'+failure)

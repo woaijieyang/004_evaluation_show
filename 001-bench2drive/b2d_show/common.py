@@ -53,6 +53,13 @@ def load_config(path=None):
     if config['service']['host'] not in ['127.0.0.1', 'localhost']:
         raise ValueError('服务只允许loopback监听；远端查看使用SSH转发')
     capture = config['capture']
+    # 按字节和条数双重限流；字节包含正在编码的帧。
+    for key,default,low,high in [('max_queue_mb',128,8,512),('max_frame_mb',64,1,128)]:
+        capture.setdefault(key,default)
+        if type(capture[key]) is not int or not low<=capture[key]<=high:
+            raise ValueError('capture参数越界: '+key)
+    if capture['max_frame_mb']>capture['max_queue_mb']:
+        raise ValueError('单帧预算不能超过采集队列预算')
     observer=capture.setdefault('simulator_bev',{'enabled':True,'width':1024,'height':1024,'height_m':50,'fov':70,'image_hz':4})
     if type(observer.get('enabled',True)) is not bool:
         raise ValueError('simulator_bev.enabled必须为bool')
@@ -80,9 +87,14 @@ def load_config(path=None):
                 raise ValueError('bev_camera分辨率必须在128至1920内')
     config['_source'] = str(path)
     config['retention']=normalize_retention(config.get('retention',{}))
+    limits=config.setdefault('export_limits',{})
+    for key,default,low,high in [('process_rss_mb',512,256,4096),('archive_entries',100000,1000,200000)]:
+        limits.setdefault(key,default)
+        if type(limits[key]) is not int or not low<=limits[key]<=high:raise ValueError('export_limits参数越界: '+key)
     return config
 
 def normalize_retention(policy):
+    if not isinstance(policy,dict):raise ValueError('retention必须为JSON对象')
     # 缓存以完整测评任务计数；旧ttl_days读取仅用于兼容旧自定义配置。
     keep=policy.get('keep_latest_tasks',10)
     ttl=policy.get('ttl_hours',policy.get('ttl_days',.5)*24)
@@ -90,7 +102,13 @@ def normalize_retention(policy):
         raise ValueError('keep_latest_tasks必须是0至100000的整数')
     if ttl is not None and (type(ttl) not in [int,float] or not math.isfinite(ttl) or not 0<=ttl<=876000):
         raise ValueError('ttl_hours必须是非负小时数；null表示不按时间过期')
-    return {'keep_latest_tasks':keep,'ttl_hours':ttl}
+    types=policy.get('data_types',['images','video','archive'])
+    if not isinstance(types,list) or any(t not in ['images','video','archive'] for t in types) or len(set(types))!=len(types):
+        raise ValueError('data_types必须是images、video、archive的无重复列表；空列表表示不自动删除')
+    budget=policy.get('max_cache_gb',50)
+    if budget is not None and (type(budget) not in [int,float] or not math.isfinite(budget) or not 1<=budget<=100000):
+        raise ValueError('max_cache_gb必须在1至100000 GiB内；null表示不按容量清理')
+    return {'keep_latest_tasks':keep,'ttl_hours':ttl,'data_types':types,'max_cache_gb':budget}
 
 @contextmanager
 def metadata_lock(directory):

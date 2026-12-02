@@ -107,7 +107,7 @@ def test_configured_camera_roles_are_shared_by_http_and_offline_archive(environm
     assert result['status']=='ready',result
     with zipfile.ZipFile(run/'exports/task-replay.zip') as archive:
         manifest=json.loads(archive.read('task-data.js').decode().split('=',1)[1].strip().rstrip(';'))
-        assert manifest['policy']=={'keep_latest_tasks':20,'ttl_hours':48}
+        assert manifest['policy']=={'keep_latest_tasks':20,'ttl_hours':48,'data_types':['images','video','archive'],'max_cache_gb':50}
         text=archive.read('routes/'+recorder.route_id+'/data.js').decode()
         bundle=json.loads(text.split('=',1)[1].strip().rstrip(';'))
         assert {a['sensor_id']:a['camera'] for a in bundle['assets']}=={key:row['camera'] for key,row in cameras.items()}

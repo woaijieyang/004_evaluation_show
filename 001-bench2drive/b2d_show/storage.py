@@ -8,6 +8,7 @@ import sqlite3
 import threading
 import time
 import uuid
+from functools import lru_cache
 
 from .common import HOME, atomic_json, clean_id, jsonable, now, within, task_workers, process_alive
 
@@ -17,7 +18,7 @@ CREATE INDEX IF NOT EXISTS by_carla_frame ON frames(carla_frame);
 CREATE TABLE IF NOT EXISTS assets(id INTEGER PRIMARY KEY, seq INTEGER, sensor_id TEXT, sensor_frame INTEGER, path TEXT UNIQUE, width INTEGER, height INTEGER, bytes INTEGER);
 '''
 
-def recording_snapshot(payload, images=None):
+def recording_snapshot(payload, images=None, capture=None, copy_images=True):
     '''在进入队列前建立独立帧与RGB快照；错误输入不会污染后台写入线程。
 
     frame为JSON对象，carla_frame=int、sim_time=有限秒数。
@@ -43,10 +44,17 @@ def recording_snapshot(payload, images=None):
         if not isinstance(control,dict):raise ValueError('control必须为dict')
         for key in ['throttle','brake','steer']:
             if key in control and not finite(control[key]):raise ValueError('control.'+key+'必须为有限数值')
-    try:json.dumps(frame,ensure_ascii=False,allow_nan=False)
+    try:
+        # 大型特征应由模型侧保存为独立产物，不能塞进每个动作的JSON。
+        size=0
+        for part in json.JSONEncoder(ensure_ascii=False,allow_nan=False).iterencode(frame):
+            size+=len(part.encode('utf-8'))
+            if size>2*1024**2:raise ValueError('单帧JSON超过2 MiB')
     except (ValueError,TypeError) as exc:raise ValueError('frame包含无效JSON数值或结构') from exc
     if images is not None and not isinstance(images,dict):raise ValueError('images必须为dict')
     snapshot={}
+    if len(images or {})>(capture or {}).get('max_cameras',8)+1:
+        raise ValueError('相机数量超过max_cameras加1个独立BEV观察相机')
     for sensor_id,sample in (images or {}).items():
         if not isinstance(sensor_id,str) or not sensor_id:raise ValueError('sensor_id必须为非空字符串')
         if not isinstance(sample,(tuple,list)) or len(sample)!=2:raise ValueError('图像样本必须为(sensor_frame, RGB)')
@@ -55,7 +63,16 @@ def recording_snapshot(payload, images=None):
             raise ValueError('sensor_frame必须为不晚于动作的非负整数')
         if not isinstance(rgb,np.ndarray) or rgb.dtype!=np.uint8 or rgb.ndim!=3 or rgb.shape[2]!=3 or not all(rgb.shape[:2]):
             raise ValueError('图像必须为uint8 RGB，shape=(H,W,3)')
+        if not copy_images:continue
         # 调用者返回后可立即复用原始buffer；后台只持有此独立副本。
+        if capture:
+            from PIL import Image
+            # 先缩放，再复制。8K原图不会作为队列常驻副本排队。
+            limit=max(capture['max_camera_width'],capture.get('bev_max_width',1024))
+            h,w=rgb.shape[:2];scale=min(1,limit/w,1080/h)
+            if scale<1:
+                image=Image.fromarray(rgb).resize((max(1,int(w*scale)),max(1,int(h*scale))))
+                rgb=np.asarray(image)
         snapshot[sensor_id]=(int(source),rgb.copy(order='C'))
     return frame,snapshot
 
@@ -73,6 +90,9 @@ class RouteRecorder:
                          dropped_frames=0, image_bytes=0, image_budget_exceeded=False, writer_error=None, **jsonable(metadata))
         self.meta.setdefault('worker_id',os.environ.get('E2E_SHOW_WORKER_ID'))
         self.queue = queue.Queue(maxsize=int(capture['queue_size']))
+        self._memory_lock=threading.Lock()
+        self.pending_bytes=0
+        self.peak_pending_bytes=0
         self.closed = False
         self.count = 0
         self.dropped = 0
@@ -84,7 +104,8 @@ class RouteRecorder:
         self.worker.start()
 
     def _write_meta(self):
-        self.meta.update(frames_seen=self.count,total_actions=self.count, dropped_frames=self.dropped, image_bytes=self.image_bytes, writer_error=self.writer_error)
+        self.meta.update(frames_seen=self.count,total_actions=self.count, dropped_frames=self.dropped, image_bytes=self.image_bytes, writer_error=self.writer_error,
+                         pending_bytes=self.pending_bytes,peak_pending_bytes=self.peak_pending_bytes,max_queue_mb=self.capture.get('max_queue_mb',128))
         atomic_json(self.path / 'route.json', self.meta)
 
     def update(self, **metadata):
@@ -95,19 +116,38 @@ class RouteRecorder:
         if self.closed:
             raise RuntimeError('路线已经封存')
         if self.writer_error:raise RuntimeError('记录写入已失败：'+self.writer_error)
-        payload,images=recording_snapshot(payload,images)
+        # 已满时不复制调用者图像；避免磁盘慢时不断创建大临时副本。
+        payload,_=recording_snapshot(payload,images,self.capture,copy_images=False)
         clock=(payload['carla_frame'],payload['sim_time'])
         if self._last_clock and any(new<old for new,old in zip(clock,self._last_clock)):
             raise ValueError('同一路线的carla_frame或sim_time不能回退；场景重置应新建路线')
         self._last_clock=clock
         self.count += 1
+        if self.queue.full():
+            self.dropped+=1;return False
         item = dict(payload, seq=self.count - 1, action_index=self.count,recorded_at=now(), dropped_before=self.dropped)
+        # 先预留缩放后的字节，再创建副本；超预算输入不会先占一大块临时队列内存。
+        size=len(json.dumps(item).encode())
+        limit=max(self.capture['max_camera_width'],self.capture.get('bev_max_width',1024))
+        for _,rgb in (images or {}).values():
+            h,w=rgb.shape[:2];scale=min(1,limit/w,1080/h)
+            size+=max(1,int(w*scale))*max(1,int(h*scale))*3
+        with self._memory_lock:
+            if size>self.capture.get('max_frame_mb',64)*1024**2 or self.pending_bytes+size>self.capture.get('max_queue_mb',128)*1024**2:
+                self.dropped+=1;return False
+            self.pending_bytes+=size
+            self.peak_pending_bytes=max(self.peak_pending_bytes,self.pending_bytes)
         try:
-            self.queue.put_nowait((item, images or {}))
+            _,images=recording_snapshot(payload,images,self.capture)
+            self.queue.put_nowait((item, images or {},size))
             return True
         except queue.Full:
+            with self._memory_lock:self.pending_bytes-=size
             self.dropped += 1
             return False
+        except BaseException:
+            with self._memory_lock:self.pending_bytes-=size
+            raise
 
     def _consume(self):
         conn = None
@@ -122,7 +162,7 @@ class RouteRecorder:
                     try:
                         if item is None:
                             return
-                        payload, images = item
+                        payload, images, size = item
                         payload['images'] = []
                         for sensor_id, sample in images.items():
                             sensor_frame, rgb = sample
@@ -155,10 +195,25 @@ class RouteRecorder:
                         if self.meta['frames_written'] % 10 == 0:
                             self._write_meta()
                     finally:
+                        if item is not None:
+                            with self._memory_lock:self.pending_bytes-=item[2]
+                        # 释放上一帧数组，避免空闲writer继续持有它。
+                        payload=None;images=None;item=None
+                        rgb=None;image=None;buffer=None;content=None
                         self.queue.task_done()
         except Exception as exc:
             self.writer_error = type(exc).__name__ + ': ' + str(exc)
         finally:
+            # 写入失败后释放队列内尚未消费的RGB副本。
+            while True:
+                try:
+                    pending=self.queue.get_nowait()
+                    if pending is not None:
+                        with self._memory_lock:self.pending_bytes-=pending[2]
+                    self.queue.task_done()
+                except queue.Empty:break
+            self.meta.update(peak_pending_bytes=self.peak_pending_bytes,pending_bytes=self.pending_bytes,
+                             max_queue_mb=self.capture.get('max_queue_mb',128))
             if conn:
                 conn.close()
             self._write_meta()
@@ -202,6 +257,26 @@ def connect_route(path):
     conn.row_factory = sqlite3.Row
     return conn
 
+def frame_brief(frame):
+    '''页面常驻窗口仅保存定位、轨迹和控制摘要；完整动作按需读取。'''
+    return {k:frame[k] for k in ['seq','action_index','carla_frame','sim_time','pose','control','recorded_at'] if k in frame}
+
+def trajectory_samples(conn,limit=5000):
+    '''按seq桶保留真实轨迹点及终点，最多limit+1个；不创造插值观测。'''
+    last=conn.execute('SELECT max(seq) FROM frames').fetchone()[0]
+    if last is None:return []
+    stride=max(1,(last+limit-1)//limit)
+    rows=conn.execute("SELECT seq,json_extract(payload,'$.pose.xyz') xyz FROM frames WHERE seq IN (SELECT min(seq) FROM frames GROUP BY CAST(seq/? AS INT)) OR seq=? ORDER BY seq",(stride,last))
+    return [dict(seq=r['seq'],xyz=json.loads(r['xyz'])) for r in rows if r['xyz']]
+
+@lru_cache(maxsize=8)
+def route_trajectory(path,modified_ns):
+    '''按数据库修改时间复用最多8份轨迹摘要；不缓存完整动作。'''
+    conn=connect_route(path)
+    if conn is None:return []
+    try:return trajectory_samples(conn)
+    finally:conn.close()
+
 class EvaluationRecorder:
     """在b2d-show.sh run环境内按episode/路线开始、记录、结束。"""
     def __init__(self):
@@ -234,6 +309,22 @@ def read_json(path, default=None):
         return json.loads(Path(path).read_text())
     except (OSError, ValueError):
         return default
+
+
+def language_events(run):
+    '''展示最近事件最多100条/2 MiB；完整原始JSONL继续保存在任务目录。'''
+    rows=[]
+    for path in Path(run).glob('vl_events_*.jsonl'):
+        within(run,path,True)
+        with path.open() as stream:
+            for line in stream:
+                try:event=json.loads(line)
+                except ValueError:continue
+                size=len(line.encode())
+                if size>2*1024**2:continue
+                rows.append((event,size));rows.sort(key=lambda x:x[0].get('recorded_at',''))
+                while len(rows)>100 or sum(n for _,n in rows)>2*1024**2:rows.pop(0)
+    return [event for event,_ in rows]
 
 
 def route_metadata(path):
@@ -307,17 +398,18 @@ def storage_bytes(path):
 
 def route_summary(path):
     meta = route_metadata(path)
-    conn = connect_route(path)
-    if conn:
-        try:
-            row = conn.execute('SELECT count(*) n,min(seq) first,max(seq) last,min(sim_time) t0,max(sim_time) t1 FROM frames').fetchone()
-            meta.update(dict(row))
-        finally:
-            conn.close()
+    database=Path(path)/'frames.sqlite3'
+    if database.is_file():meta.update(frame_extent(str(path),database.stat().st_mtime_ns))
     meta['result'] = read_json(path / 'result.json')
     meta['total_actions']=max(meta.get('total_actions',0),meta.get('frames_seen',0),(meta.get('last') or 0)+1 if meta.get('n') else 0)
     meta['export'] = export_status(path)
     return meta
+
+@lru_cache(maxsize=128)
+def frame_extent(path,modified_ns):
+    conn=connect_route(path)
+    try:return dict(conn.execute('SELECT count(*) n,min(seq) first,max(seq) last,min(sim_time) t0,max(sim_time) t1 FROM frames').fetchone())
+    finally:conn.close()
 
 
 def export_status(route):
@@ -328,10 +420,10 @@ def export_status(route):
     return status
 
 
-def resource_usage(run_dir, limit=180, at=None):
+def resource_usage(run_dir, limit=180, at=None, worker=None):
     '''监控代码集中在独立目录；记录模块按任务身份读取资源历史。'''
     import importlib.util
     path = HOME/'GPU-CPU-usage-record/monitor.py'
     spec = importlib.util.spec_from_file_location('e2e_usage', path)
     module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
-    return module.read_usage(run_dir, limit=limit, at=at)
+    return module.read_usage(run_dir, limit=limit, at=at, worker=worker)

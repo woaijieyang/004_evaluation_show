@@ -23,7 +23,23 @@ class ShowServer(ThreadingHTTPServer):
         self.exports = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix='video-export')
         self.export_jobs = set(); self.export_lock = threading.Lock()
         self.config_lock=threading.Lock()
+        self.clients=threading.BoundedSemaphore(16)
         super().__init__((config['service']['host'], int(config['service']['port'])), Handler)
+
+    def process_request(self,request,address):
+        # 包括空闲keep-alive连接在内最多16个处理线程；拒绝时客户端可重试。
+        if not self.clients.acquire(blocking=False):
+            body=b'{"error":"viewer connection limit reached; retry shortly"}'
+            try:request.sendall(('HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/json\r\nContent-Length: '+str(len(body))+'\r\nConnection: close\r\nRetry-After: 1\r\n\r\n').encode()+body)
+            finally:self.shutdown_request(request)
+            return
+        request.settimeout(20)
+        try:super().process_request(request,address)
+        except BaseException:self.clients.release();raise
+
+    def process_request_thread(self,request,address):
+        try:super().process_request_thread(request,address)
+        finally:self.clients.release()
 
     def route_path(self, run_id, route_id):
         run_id = clean_id(run_id); route_id = clean_id(route_id)
@@ -42,15 +58,22 @@ class Handler(BaseHTTPRequestHandler):
             super().log_message(fmt, *args)
 
     def respond(self, value, status=200):
-        data = json.dumps(value, ensure_ascii=False, allow_nan=False).encode()
-        self.send_response(status); self.send_header('Content-Type', 'application/json; charset=utf-8'); self.send_header('Content-Length', str(len(data))); self.send_header('Cache-Control', 'no-store'); self.end_headers(); self.wfile.write(data)
+        data = json.dumps(value, ensure_ascii=False, allow_nan=False,separators=(',',':')).encode()
+        compressed=len(data)>4096 and 'gzip' in self.headers.get('Accept-Encoding','')
+        if compressed:
+            import gzip
+            data=gzip.compress(data,compresslevel=1)
+        self.send_response(status)
+        if compressed:self.send_header('Content-Encoding','gzip')
+        self.send_header('Vary','Accept-Encoding')
+        self.send_header('Content-Type', 'application/json; charset=utf-8'); self.send_header('Content-Length', str(len(data))); self.send_header('Cache-Control', 'no-store'); self.end_headers(); self.wfile.write(data)
 
     def image_bytes(self, data):
         '''展示副本按 PNG 返回；原始 JPEG 的读取接口和缓存保持独立。'''
         self.send_response(200)
         self.send_header('Content-Type', 'image/png')
         self.send_header('Content-Length', str(len(data)))
-        self.send_header('Cache-Control', 'private, max-age=3600')
+        self.send_header('Cache-Control', 'no-store')
         self.send_header('X-Content-Type-Options', 'nosniff')
         self.end_headers(); self.wfile.write(data)
 
@@ -102,7 +125,7 @@ class Handler(BaseHTTPRequestHandler):
         if usage:
             run = within(self.server.root, self.server.root/clean_id(usage[1]), True)
             limit=min(180,max(1,int(query.get('limit',['180'])[0])))
-            return self.respond(resource_usage(run, limit=limit, at=query.get('at', [None])[0]))
+            return self.respond(resource_usage(run, limit=limit, at=query.get('at', [None])[0],worker=query.get('worker',[None])[0]))
         archive=re.fullmatch(r'/api/runs/([^/]+)/archive(?:/(download))?',path)
         if archive:
             run=self.server.root/clean_id(archive[1]);within(self.server.root,run,True)
@@ -116,16 +139,8 @@ class Handler(BaseHTTPRequestHandler):
         match = re.fullmatch(r'/api/runs/([^/]+)/vl-events', path)
         if match:
             run_id=clean_id(match[1]);run=within(self.server.root,self.server.root/run_id,True)
-            events=[]
-            for p in run.glob('vl_events_*.jsonl'):
-                within(run,p,True)
-                # 有界窗口，独立VLM进程事件不能凭相同整数擅自绑定当前CARLA帧。
-                with p.open() as f:
-                    from collections import deque
-                    for line in deque(f,maxlen=100):
-                        try:events.append(json.loads(line))
-                        except ValueError:pass
-            return self.respond({'events':sorted(events,key=lambda x:x['recorded_at'])[-100:]})
+            from .storage import language_events
+            return self.respond({'events':language_events(run)})
         match = re.fullmatch(r'/api/runs/([^/]+)/routes', path)
         if match:
             run_id = clean_id(match[1]); run = within(self.server.root, self.server.root / run_id, True)
@@ -148,8 +163,19 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if action == 'frames':
                 after = int(query.get('after', [-1])[0]); limit = min(2000, max(1, int(query.get('limit', [500])[0])))
-                rows = conn.execute('SELECT payload FROM frames WHERE seq>? ORDER BY seq LIMIT ?', (after, limit)).fetchall()
-                return self.respond({'frames': [json.loads(r[0]) for r in rows], 'next': json.loads(rows[-1][0])['seq'] if rows else after})
+                from .storage import frame_brief
+                frames=[];size=0
+                projection="json_object('seq',seq,'action_index',seq+1,'carla_frame',carla_frame,'sim_time',sim_time,'pose',json_extract(payload,'$.pose'),'control',json_extract(payload,'$.control'),'recorded_at',json_extract(payload,'$.recorded_at'))" if query.get('summary')==['1'] else 'payload'
+                for row in conn.execute('SELECT '+projection+' FROM frames WHERE seq>? ORDER BY seq LIMIT ?', (after, limit)):
+                    frame=json.loads(row[0])
+                    if query.get('summary')==['1']:frame=frame_brief(frame)
+                    n=len(json.dumps(frame).encode())
+                    if frames and size+n>4*1024**2:break
+                    size+=n;frames.append(frame)
+                return self.respond({'frames':frames,'next':frames[-1]['seq'] if frames else after})
+            if action == 'trajectory':
+                from .storage import route_trajectory
+                return self.respond({'points':route_trajectory(str(route),(route/'frames.sqlite3').stat().st_mtime_ns),'sampled':True})
             if action == 'frame':
                 seq = query.get('seq', ['latest'])[0]
                 row = conn.execute('SELECT payload FROM frames ORDER BY seq DESC LIMIT 1').fetchone() if seq == 'latest' else conn.execute('SELECT payload FROM frames WHERE seq<=? ORDER BY seq DESC LIMIT 1', (int(seq),)).fetchone()
@@ -186,6 +212,7 @@ class Handler(BaseHTTPRequestHandler):
             if not 0 < length <= 4096:
                 raise ValueError('请求体长度越界')
             value = json.loads(self.rfile.read(length))
+            if not isinstance(value,dict):raise ValueError('请求体必须为JSON对象')
             path = urlparse(self.path).path
             if path=='/api/policy':
                 policy=normalize_retention(value)
@@ -213,11 +240,12 @@ class Handler(BaseHTTPRequestHandler):
                 key='archive:'+str(run)
                 with self.server.export_lock:
                     if key not in self.server.export_jobs:
+                        if len(self.server.export_jobs)>=8:return self.respond({'error':'导出队列已满，请稍后重试'},429)
                         self.server.export_jobs.add(key);atomic_json(run/'exports/archive.json',{'status':'queued','at':now()})
                         def archive_work():
                             try:
                                 from .video import export_task_archive
-                                export_task_archive(run)
+                                export_task_archive(run,self.server.config.get('export_limits'))
                             finally:
                                 with self.server.export_lock:self.server.export_jobs.discard(key)
                         self.server.exports.submit(archive_work)
@@ -232,12 +260,13 @@ class Handler(BaseHTTPRequestHandler):
                 key = str(route)
                 with self.server.export_lock:
                     if key not in self.server.export_jobs:
+                        if len(self.server.export_jobs)>=8:return self.respond({'error':'导出队列已满，请稍后重试'},429)
                         self.server.export_jobs.add(key)
                         atomic_json(route / 'video/export.json', {'status': 'queued', 'layout':layout,'at': now()})
                         def work():
                             try:
                                 from .video import export_video
-                                export_video(route,layout)
+                                export_video(route,layout,self.server.config.get('export_limits'))
                             finally:
                                 with self.server.export_lock: self.server.export_jobs.discard(key)
                         self.server.exports.submit(work)
@@ -261,7 +290,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(206 if partial else 200)
         self.send_header('Content-Type', mimetypes.guess_type(path.name)[0] or 'application/octet-stream')
         self.send_header('Content-Length', str(end-start+1)); self.send_header('Accept-Ranges', 'bytes'); self.send_header('X-Content-Type-Options', 'nosniff')
-        self.send_header('Cache-Control', 'private, max-age=3600' if path.suffix in ['.jpg', '.mp4'] else 'no-store')
+        self.send_header('Cache-Control', 'no-store')
         if partial: self.send_header('Content-Range', 'bytes %d-%d/%d' % (start,end,size))
         if download: self.send_header('Content-Disposition', 'attachment; filename="'+(download_name or path.name)+'"')
         self.end_headers()

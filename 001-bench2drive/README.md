@@ -109,15 +109,52 @@ bash "$SHOW/b2d-show.sh" --config /absolute/path/my.local.json start
 
 `capture.bev_camera`只用于明确专供可视化的已有相机，不应借此调整模型输入。没有采集的俯视RGB无法回放。
 
-### 3.3 缓存和视频
+### 3.3 缓存、内存和视频导出
+
+页面“缓存设置”对应以下完整 `retention` 子项；也可直接编辑配置文件：
 
 ```json
-"retention": {"keep_latest_tasks": 20, "ttl_hours": 48}
+"retention": {
+  "keep_latest_tasks": 10,
+  "ttl_hours": 12,
+  "data_types": ["images", "video", "archive"],
+  "max_cache_gb": 50
+}
 ```
 
-以上表示保护最近20次任务，其余任务结束48小时后可清理图像/视频/离线包；模板默认10次/12小时。`ttl_hours: null`表示不按时间过期。运行中、导出中及手动保留的任务受保护；遥测、官方结果和资源记录保留。也可在网页“缓存设置”中调整。
+| 设置 | 含义与调整例子 |
+|---|---|
+| `keep_latest_tasks` | 按完整任务计数，0–100000；多GPU不重复占名额。例如20次填20 |
+| `ttl_hours` | 非保护任务结束后的保留小时，默认12；48表示两天，`null`关闭时间过期 |
+| `data_types` | 允许清理的派生产物：`images`含Agent RGB和模拟器BEV，`video`为MP4，`archive`为ZIP；例如只填`["video","archive"]`保留所有源图；空列表关闭自动清理 |
+| `max_cache_gb` | 派生缓存容量阈值，单位GiB，默认50；1–100000或`null`关闭。超额时从旧到新清理非保护任务，目标回落到阈值的80%，可提前于TTL执行 |
 
-MP4默认主相机＋BEV并列；`video.main_sensor/bev_sensor`填写实际ID，`include_other_cameras/include_world_map/include_model_prediction/include_controls`决定附加内容。网页导出弹窗可选择本次布局。
+最近N次、运行中、正在导出及手动保留的任务受保护。清理只作用于选中的类型，官方结果、动作数据库、控制遥测和CPU/GPU原始采样保留。只清MP4不会把图像标成过期；只有ZIP的任务也计入最近任务保护。每60秒自动检查；`cleanup`命令可预览，`cleanup --apply`执行。受保护任务或未勾选类型造成超额时，回执会有 `over_budget: true`，应减小保留数、解除不再需要的固定任务或调整允许清理的类型。
+
+**RAM与磁盘是两套边界。** TTL负责磁盘保留，不负责释放浏览器内存。工具的数据缓冲采用以下限制：
+
+| 环节 | 默认边界 | 到达边界的行为 |
+|---|---|---|
+| 采集队列 | `capture.queue_size: 24`，`max_queue_mb: 128` | 条数或字节任一满即返回`False`并记录drop；字节统计包含正在编码的帧 |
+| 单帧 | `capture.max_frame_mb: 64`；JSON最多2 MiB；最多`max_cameras+1`路图像 | 超预算不排队；非法结构明确报错。图像在复制入队前缩放，队列不保留完整8K副本 |
+| 可调范围 | 队列8–512 MiB；单帧1–128 MiB且不超过队列 | 在`capture`中调整，只影响新任务，不改模型预处理 |
+| 在线回放 | 2,000条动作摘要＋当前完整帧；轨迹最多5,001个真实采样点 | 跨区间按需读取，旧窗口直接替换；总动作数和时长仍来自完整路线 |
+| 离线回放 | 每块最多250动作、原始JSON约4 MiB；最多两个块、一个路线元数据 | 切换后移除旧引用和script元素；完整动作仍保存在ZIP中 |
+| 相机与画布 | 主图/BEV各一个解码槽；画布pixel ratio最高2 | 取消过时图像加载；关闭视频弹窗后卸载视频源 |
+| VL事件展示 | 最近100条且总量最多2 MiB | 全量JSONL保留，ZIP另附原始文件；主画面不等待辅助事件查询 |
+| 资源曲线 | 当前worker最多180个样本，其他worker最近1个 | 历史按当前动作时间读取；原始记录不删 |
+| HTTP与导出 | 最多16个连接；页面最多32个在途GET；导出单worker，最多8项任务排队 | 满时503/429，稍后重试；下载按256 KiB流式传输，在线图像不要求浏览器长期HTTP缓存 |
+| 导出RSS保护 | `export_limits.process_rss_mb: 512`（256–4096 MiB） | Linux上周期检查查看器及本次ffmpeg；超额先清理工具展示缓存，仍超额则终止本次派生导出并移除partial，保留原始记录及已有正式文件 |
+| MP4 | SQLite游标、当前/下一动作和每路最近图像 | 随时间逐帧编码，不一次载入整条路线，不截取片段 |
+| 离线ZIP | 流式写入分块；默认最多100,000个文件项（`export_limits.archive_entries`可在1,000–200,000内调整） | 达上限明确失败并移除partial包，不把截断包标成完整 |
+
+例如内存较紧张的服务器可设 `"queue_size": 8, "max_queue_mb": 32, "max_frame_mb": 16`。并行K个测评进程各有一个队列，预算约为K×队列上限，另加瞬时缩放、编码和Python运行开销。`route.json`记录 `peak_pending_bytes`、`pending_bytes`、drop和writer错误，便于核对。
+
+导出RSS保护是应用层周期检查，检查间隔内的短暂峰值、Python内存分配器和操作系统回收时机不受硬限制；不使用OOM强杀。其余限制约束工具持有的数据，不是浏览器进程、操作系统文件缓存、模型或CARLA的总RSS硬上限。Python与浏览器在引用释放后自行回收；工具不清空系统page cache、不调用模型的GPU缓存清理，也不干扰其他用户进程。遥测/评分等保留数据会持续占磁盘，容量策略只统计可清理的派生缓存。
+
+**自定义视频布局：** 在中间相机栏先选主视角，再打开“导出视频”，主相机与模拟器BEV始终并列；可勾选其他相机、导航图、用户公开的模型预测以及控制数值，点击“按所选布局生成MP4”后下载。其他相机只来自本任务实际记录，缺失BEV如实提示，不生成替代观测。
+
+配置默认值由 `video.main_sensor/bev_sensor`及`include_other_cameras/include_world_map/include_model_prediction/include_controls`提供。sensor字段填写实际ID，include字段必须为JSON布尔值，未知字段拒绝。布局只控制展示，不修改模型或测评；当前画面1280×720、10 fps，按记录的仿真时间保留完整路线。需要附加视图时会自动并列排版。ZIP包含所有已记录动作，按块延迟加载；原始资源采样也随包保存。
 
 ### 3.4 Benchmark接入
 
@@ -187,3 +224,31 @@ node tests/test_web_logic.js
 ```
 
 协议fixture、保存数据重放、真实模拟器运行和正式模型测评分别标明范围。正式分数来自官方结果；路线执行结束、到达终点和无违规分别展示。资源指标的含义与独立用法见[资源模块](GPU-CPU-usage-record/README.md)。
+
+### 6.1 通信接口与加载
+
+页面通过同源HTTP读取数据，不需要额外WebSocket端口；SSH只转发 `service.port`。JSON大于4 KiB时，支持gzip的客户端会收到压缩响应。动作摘要在SQLite层提取，完整动作按需读取；主画面先加载，资源/VL辅助信息后台刷新。重复GET合并，快速拖动只处理最新目标，不排队执行每个鼠标位置。
+
+| 接口 | 输入 | 返回与边界 |
+|---|---|---|
+| `GET /api/health` | 无 | 服务身份、轮询间隔和存储根 |
+| `GET /api/runs` | 可选`q`、`kind=test/evaluation` | 整次任务目录，任务身份不按GPU拆分 |
+| `GET /api/runs/<task>/routes` | task ID | 任务状态、路线与官方结果摘要 |
+| `GET …/routes/<route>/frames` | `after=-1&limit=2000&summary=1` | `{frames,next}`；seq从0开始，action_index从1开始；摘要只含定位/时间/位姿/控制。每次最多2,000条、约4 MiB原始JSON |
+| `GET …/routes/<route>/frame` | `seq=数字`或`seq=latest` | `{frame}`；读取不晚于目标seq的最近已记录动作，`display_images`各自携带源sensor frame及角色 |
+| `GET …/routes/<route>/map` | 无 | 已记录的道路、参考路线；未生成时`missing`为true，页面自动补载 |
+| `GET …/routes/<route>/trajectory` | 无 | 最多5,001个真实采样位姿，用于全路线导航；不替代逐动作原始记录 |
+| `GET …/resources` | `worker`、`limit=1..180`、可选UTC ISO时间`at` | 所选worker的有界历史，其他worker最近1个；按动作时刻匹配 |
+| `POST /api/policy` | 完整retention JSON对象 | 校验并保存当前缓存策略，返回规范化值 |
+| `POST …/routes/<route>/export` | `{"layout":{…}}` | 路线结束后排队；GET同地址查状态，`…/video`流式读取MP4 |
+| `POST /api/runs/<task>/archive` | `{}` | 整次任务结束且计划路线齐备后封存；GET同地址查状态，`…/archive/download`下载ZIP |
+
+只允许loopback Host；POST要求同源与`application/json`。非法结构返回明确错误；队列满返回429、连接满返回503。单请求15秒超时，在线轮询继续重试；同一时刻不重叠执行轮询，旧任务/路线响应不得覆盖新选择。静态文件及图像不强制长期本机HTTP缓存，视频/ZIP走分块传输，关闭视频弹窗会卸载视频源。
+
+若使用全局代理，确保 `127.0.0.1/localhost`直连。诊断建议：
+
+```bash
+curl --noproxy '*' http://127.0.0.1:29530/api/health
+```
+
+连接恢复依赖本机SSH转发仍在运行；脚本最多连续重试3次短失败，关闭窗口后需重新运行本机脚本。查看器不会擅自关闭VPN、代理或未知端口进程。

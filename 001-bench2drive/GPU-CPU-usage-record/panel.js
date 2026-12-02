@@ -18,12 +18,17 @@ window.UsagePanel={
    const selected=workers.find(w=>w.worker_id===preferredWorker)||[...workers].sort((a,b)=>Number(Boolean(b.latest?.root_alive))-Number(Boolean(a.latest?.root_alive))||String(b.latest?.recorded_at||'').localeCompare(a.latest?.recorded_at||''))[0];
    select.value=selected.worker_id;
   }
-  select.onchange=()=>{select.dataset.manual='true';this.render(this.data,this.at,this.task,this.preferredWorker);};
+  select.onchange=()=>{select.dataset.manual='true';window.dispatchEvent(new Event('e2e-usage-worker'));this.render(this.data,this.at,this.task,this.preferredWorker);};
   const worker=workers.find(w=>w.worker_id===select.value)||workers[0];
   const rows=(worker?.samples||[]).filter(s=>!at||s.recorded_at<=at).slice(-180);
   const sample=rows.at(-1);
   $('usageEmpty').hidden=Boolean(sample);$('usageContent').hidden=!sample;
-  if(!sample){$('usageState').textContent=workers.length?'所选动作之前尚无资源采样':'本任务暂无资源记录';if($('usageSummary'))$('usageSummary').textContent='暂无采样';return;}
+  if(!sample){
+   $('usageState').textContent=workers.length?'所选动作之前尚无资源采样':'本任务暂无资源记录';
+   if($('usageSummary')){$('usageSummary').textContent='暂无采样';$('usageSummary').title='';}
+   const gpu=$('usageGpu');gpu.replaceChildren();gpu.dataset.signature='';gpu.dataset.worker='';gpu.dataset.manual='false';
+   return;
+  }
   const num=(n,d=1)=>typeof n==='number'?n.toFixed(d):'—';
   $('usageState').textContent=(at?'动作时刻采样':'最近采样')+' · '+new Date(sample.recorded_at).toLocaleTimeString('zh-CN',{timeZone:'Asia/Singapore',hour12:false});
   $('usageCpu').textContent=num(sample.process_cpu_percent)+'%';

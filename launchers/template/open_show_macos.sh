@@ -42,11 +42,22 @@ trap 'exit 143' TERM
 printf '正在连接 %s，按提示完成认证；就绪后自动打开 %s\n' "$SSH_TARGET" "$url"
 printf '保持本机终端打开；Ctrl+C只结束本次转发。\n'
 args=(-N -T -p "$SSH_PORT" -o ExitOnForwardFailure=yes
-      -o ServerAliveInterval=30 -o ServerAliveCountMax=3
+      -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=3
       -L "127.0.0.1:$LOCAL_PORT:127.0.0.1:$REMOTE_PORT")
 if [ -n "$SSH_KEY" ]; then args+=(-i "$SSH_KEY"); fi
 status=0
-ssh "${args[@]}" "$SSH_TARGET" || status=$?
+failures=0
+while :; do
+  started=$SECONDS
+  status=0
+  ssh "${args[@]}" "$SSH_TARGET" || status=$?
+  if [ "$status" -eq 0 ] || [ "$status" -eq 130 ]; then break; fi
+  if [ $((SECONDS-started)) -ge 30 ]; then failures=0; fi
+  failures=$((failures+1))
+  if [ "$failures" -ge 3 ]; then break; fi
+  printf 'SSH异常退出%s，3秒后重连，第%s/3次。\n' "$status" "$failures"
+  sleep 3
+done
 if [ "$status" -ne 0 ]; then
   printf '连接退出：先确认普通ssh能登录；端口占用时把LOCAL_PORT改成29531。\n' >&2
 fi

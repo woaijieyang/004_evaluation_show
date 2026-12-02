@@ -155,25 +155,43 @@ class GPUReader:
             self.command.kill(); self.command.wait()
 
 
-def read_usage(run_dir, limit=180, at=None):
+def read_usage(run_dir, limit=180, at=None, worker=None):
     '''跨 GPU worker 归属于同一任务；返回有界历史用于页面绘图和进程查看。'''
     result = []
     for file in sorted(Path(run_dir).glob('workers/*/GPU-CPU-usage-record/samples.jsonl')):
         rows = []
-        with file.open() as stream:
-            history = deque(maxlen=limit)
-            for line in stream:
+        budget=min(180,limit or 180) if worker is None or file.parent.parent.name==worker else 1
+        latest=file.with_name('latest.json')
+        if at is None and budget==1 and latest.is_file():
+            try:rows=[json.loads(latest.read_text())]
+            except ValueError:rows=[]
+        else:
+            history=[]
+            for line in reverse_lines(file):
                 try:
                     sample = json.loads(line)
                     if at is None or sample['recorded_at'] <= at:
                         history.append(sample)
+                        if len(history)>=budget:break
                 except ValueError:
                     continue
-            rows = list(history)
+            rows=list(reversed(history))
         result.append({'worker_id': file.parent.parent.name, 'samples': rows,
                        'latest': rows[-1] if rows else None})
     return {'workers': result, 'scope': 'device totals include all users; process tree belongs to this worker',
             'cpu_unit': 'single core = 100%', 'rss_unit': 'MiB; sum of RSS may count shared pages repeatedly'}
+
+
+def reverse_lines(path):
+    '''从文件尾按64 KiB块读取完整行，不把整段资源历史放进内存。'''
+    with Path(path).open('rb') as stream:
+        position=stream.seek(0,2);pending=b''
+        while position:
+            amount=min(position,65536);position-=amount;stream.seek(position)
+            block=stream.read(amount)+pending;parts=block.split(b'\n');pending=parts[0]
+            for line in reversed(parts[1:]):
+                if line:yield line
+        if pending:yield pending
 
 
 def main():

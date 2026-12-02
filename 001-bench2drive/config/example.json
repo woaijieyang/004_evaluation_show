@@ -8,11 +8,12 @@
     "image_hz": 4, "max_camera_width": 640, "jpeg_quality": 85,
     "bev_max_width": 1024, "bev_jpeg_quality": 95,
     "bev_camera": {"enabled": false, "sensor_id": "bev", "width": 1024, "height": 1024, "disable_blur": true},
-    "max_cameras": 8, "queue_size": 24, "max_route_image_mb": 2048,
+    "max_cameras": 8, "queue_size": 24, "max_queue_mb": 128, "max_frame_mb": 64, "max_route_image_mb": 2048,
     "map_waypoint_spacing_m": 5, "actor_radius_m": 65, "max_actors": 48
   },
-  "retention": {"keep_latest_tasks": 10, "ttl_hours": 12},
+  "retention": {"keep_latest_tasks": 10, "ttl_hours": 12, "data_types": ["images", "video", "archive"], "max_cache_gb": 50},
   "resources": {"enabled": true, "interval_seconds": 2},
+  "export_limits": {"process_rss_mb": 512, "archive_entries": 100000},
   "video": {"main_sensor": "CAM_FRONT", "bev_sensor": "bev", "include_other_cameras": false, "include_world_map": false, "include_model_prediction": false, "include_controls": true},
   "profiles": {
     "bench2drive_0915": {

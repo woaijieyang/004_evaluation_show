@@ -51,3 +51,5 @@ CPU曲线按所选时刻显示最近180次采样，完整原始历史仍保存�
 
 GPU查询与CPU采样分离，gpu_sampled_at表示GPU实际采样时间；CPU/RAM默认2秒采样。
 gpu_capacity(min_free_mib, exclude_ids)只提供通用容量接口，不内置模型显存规则或模型加载代码。
+
+当前worker最多返回180个样本，其余worker只返回最近1个。实时摘要优先读取latest.json，历史按64 KiB块从samples.jsonl尾部回读，避免每次扫描整段历史；离线包按180条分块加载。原始samples.jsonl完整保留。

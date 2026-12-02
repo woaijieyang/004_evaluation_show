@@ -205,41 +205,50 @@ def cleanup(config,apply=False):
     for p in root.glob('*/run.json'):
         info=run_info(p.parent)
         if info:
-            info['cache_bytes']=sum(f.stat().st_size for folder in p.parent.glob('routes/*/*') if folder.name in ['images','video'] and folder.is_dir() and not folder.is_symlink() for f in folder.rglob('*') if f.is_file() and not f.is_symlink())
+            folders=[folder for folder in p.parent.glob('routes/*/*') if folder.name in ['images','video'] and folder.is_dir() and not folder.is_symlink()]
+            folders.append(p.parent/'exports')
+            info['cache_bytes']=sum(f.stat().st_size for folder in folders if folder.is_dir() and not folder.is_symlink() for f in folder.rglob('*') if f.is_file() and not f.is_symlink())
             rows.append((p.parent,info));total+=info['cache_bytes']
     policy=normalize_retention(config['retention']);ttl=None if policy['ttl_hours'] is None else policy['ttl_hours']*3600;removed=[]
     # 保留数量按整次任务计算，worker/路线数量不会消耗额外名额。
     eligible=sorted([(p,i) for p,i in rows if i['cache_bytes']>0 and i['frames_written']>0],key=lambda x:x[1]['created_at'],reverse=True)
     protected={i['run_id'] for p,i in eligible[:policy['keep_latest_tasks']]}
+    capacity=None if policy['max_cache_gb'] is None else policy['max_cache_gb']*1024**3
+    pressure=capacity is not None and total>capacity
     for path,info in sorted(rows,key=lambda x:x[1]['created_at']):
         if info['process_alive'] or info['pinned'] or info['run_id'] in protected or info['cache_bytes']==0:
             continue
         busy=read_json(path/'exports/archive.json',{}).get('status') in ['queued','running'] or any(read_json(p,{}).get('status') in ['queued','running'] for p in path.glob('routes/*/video/export.json'))
         if busy:continue
         age=time.time()-datetime.datetime.fromisoformat(info.get('ended_at') or info['created_at']).timestamp()
-        if ttl is not None and age>=ttl:
+        expired=ttl is not None and age>=ttl
+        over_budget=pressure and total>capacity*.8
+        if (expired or over_budget) and policy['data_types']:
             within(root,path,True)
             if path.is_symlink():raise ValueError('拒绝清理符号链接run')
-            removed.append({'run_id':info['run_id'],'bytes':info['cache_bytes'],'reason':'outside_latest_tasks_and_expired'})
-            total-=info['cache_bytes']
+            caches=[]
+            for route in path.glob('routes/*'):
+                for name in ['images','video']:
+                    if name in policy['data_types'] and (route/name).exists():caches.append(route/name)
+            if 'archive' in policy['data_types'] and (path/'exports').exists():caches.append(path/'exports')
+            selected_bytes=0
+            for cache in caches:
+                within(path,cache,True)
+                if cache.is_symlink() or any(f.is_symlink() for f in cache.rglob('*')):raise ValueError('拒绝清理符号链接缓存')
+                selected_bytes+=sum(f.stat().st_size for f in cache.rglob('*') if f.is_file())
+            if not caches:continue
+            removed.append({'run_id':info['run_id'],'bytes':selected_bytes,'data_types':policy['data_types'],'reason':'capacity_pressure' if over_budget else 'outside_latest_tasks_and_expired'})
+            total-=selected_bytes
             if apply:
                 # 只清理本工具拥有的图像/视频派生缓存；run身份、telemetry、官方结果仍保留。
-                reclaimed=0
-                for route in path.glob('routes/*'):
-                    within(path,route,True)
-                    for name in ['images','video']:
-                        cache=route/name
-                        if cache.exists():
-                            within(route,cache,True)
-                            if cache.is_symlink():raise ValueError('拒绝清理符号链接缓存')
-                            reclaimed+=sum(f.stat().st_size for f in cache.rglob('*') if f.is_file())
-                            shutil.rmtree(cache)
-                    route_meta=read_json(route/'route.json',{});route_meta['cache_expired_at']=now();atomic_json(route/'route.json',route_meta)
-                meta=read_json(path/'run.json');meta['cache_expired_at']=now();atomic_json(path/'run.json',meta)
-                exports=path/'exports'
-                if exports.exists():within(path,exports,True);shutil.rmtree(exports)
-                removed[-1]['reclaimed_bytes']=reclaimed
-    return {'applied':apply,'runs':removed,'protected_task_ids':sorted(protected),'retained_bytes':total,'policy':policy}
+                for cache in caches:
+                    shutil.rmtree(cache)
+                    if cache.name=='images':
+                        route_meta=read_json(cache.parent/'route.json',{});route_meta['cache_expired_at']=now();atomic_json(cache.parent/'route.json',route_meta)
+                meta=read_json(path/'run.json');meta['cache_cleanup_at']=now();meta['cache_cleanup_types']=policy['data_types'];atomic_json(path/'run.json',meta)
+                removed[-1]['reclaimed_bytes']=selected_bytes
+    return {'applied':apply,'runs':removed,'protected_task_ids':sorted(protected),'retained_bytes':total,'policy':policy,
+            'over_budget':capacity is not None and total>capacity,'capacity_note':'受保护任务及未勾选的数据不强删；仍超额时需减少保留数量或调整策略'}
 
 def main():
     parser=argparse.ArgumentParser(description='E2E-AD统一可视化：实时、回放、视频与缓存')
@@ -275,7 +284,7 @@ def main():
         path=within(config['storage_root'],Path(config['storage_root'])/clean_id(args.run_id)/'routes'/clean_id(args.route_id),True)
         if run_info(path.parent.parent)['process_alive'] and json.loads((path/'route.json').read_text())['status'] in ['starting','running']:
             raise RuntimeError('路线仍在录制，请结束后导出')
-        result=export_video(path,config.get('video'));print(json.dumps(result,ensure_ascii=False,indent=2));return 0 if result['status']=='ready' else 1
+        result=export_video(path,config.get('video'),config.get('export_limits'));print(json.dumps(result,ensure_ascii=False,indent=2));return 0 if result['status']=='ready' else 1
     if args.action=='stop':
         path=service_state(config)
         if not path.exists():print('服务未运行');return 0

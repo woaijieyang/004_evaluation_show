@@ -115,7 +115,7 @@ def test_live_task_has_history_and_policy_is_user_configurable(environment):
         with urllib.request.urlopen(url+'/api/runs/run_a/routes/'+route.route_id+'/frame?seq=0') as response:payload=json.load(response)
         assert payload['frame']['action_index']==1
         request=urllib.request.Request(url+'/api/policy',data=b'{"keep_latest_tasks":5,"ttl_hours":2}',headers={'Content-Type':'application/json'},method='POST')
-        with urllib.request.urlopen(request) as response:assert json.load(response)=={'keep_latest_tasks':5,'ttl_hours':2}
+        with urllib.request.urlopen(request) as response:assert json.load(response)=={'keep_latest_tasks':5,'ttl_hours':2,'data_types':['images','video','archive'],'max_cache_gb':50}
         assert json.loads(Path(environment['_source']).read_text())['retention']['keep_latest_tasks']==5
     finally:server.shutdown();server.server_close();server.exports.shutdown();thread.join()
 

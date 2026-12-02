@@ -3,6 +3,59 @@
 const test=require('node:test'),assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 const source=fs.readFileSync(path.join(__dirname,'../web/app.js'),'utf8');
+
+test('duplicate GETs share a bounded request and release it after completion',async()=>{
+ const begin=source.indexOf('async function api('),end=source.indexOf('\nconst post=',begin);
+ let release,calls=0;
+ const context={window:{},AbortController,setTimeout,clearTimeout,
+  fetch:async()=>{calls++;await new Promise(r=>release=r);return {ok:true,json:async()=>({ok:true})};}};
+ vm.createContext(context);vm.runInContext(source.slice(begin,end)+';this.request=api;',context);
+ const a=context.request('/same'),b=context.request('/same');assert.equal(calls,1);
+ release();await Promise.all([a,b]);assert.equal(context.request.pending.size,0);
+});
+
+test('route and first observation do not wait for auxiliary resource requests',async()=>{
+ const match=source.match(/async function loadRoutes\(\)\{[\s\S]*?\n\}/),nodes={},selected=[];
+ let aux=0;const state={run:'r',generation:1,routes:[],route:null};
+ const context={state,Boolean,bytes:()=>'',renderBenchmark:()=>{},renderRoutes:()=>{},refreshPendingMap:async()=>{},
+  $:id=>nodes[id]||(nodes[id]={dataset:{}}),window:{},
+  api:async()=>({run:{profile:{}},routes:[{route_id:'route_a',status:'ended'}]}),
+  chooseRoute:async id=>{selected.push(id);state.route=id;},refreshAuxiliary:()=>{aux++;return new Promise(()=>{});}};
+ vm.createContext(context);vm.runInContext(match[0]+';this.load=loadRoutes;',context);
+ await context.load();assert.deepEqual(selected,['route_a']);assert.equal(aux,1);
+});
+
+test('rapid seeks coalesce to the newest target with one in-flight window',async()=>{
+ const start=source.indexOf('let seekTarget=null'),end=source.indexOf('function startPlayback',start);
+ let release,calls=0,shown=[];
+ const state={generation:1,totalActions:20000,frames:[{seq:0,action_index:1}]};
+ const context={state,Math,actionOf:f=>f.action_index||f.seq+1,notice:e=>{throw Error(e);},
+  frameWindow:async(first)=>{calls++;if(calls===1)await new Promise(r=>release=r);state.frames=Array.from({length:2000},(_,i)=>({seq:first+i,action_index:first+i+1}));return true;},
+  display:async(_index,_generation,number)=>shown.push(number)};
+ vm.createContext(context);vm.runInContext(source.slice(start,end)+';this.seek=showAction;',context);
+ const first=context.seek(5000);for(let n=5001;n<=19000;n++)context.seek(n);
+ assert.equal(calls,1);release();await first;
+ assert.equal(calls,2);assert.deepEqual(shown,[19000]);assert.equal(state.frames.length,2000);
+});
+
+test('offline chunks evict old payloads and preserve full-route seeking',async()=>{
+ const helper=source.slice(source.indexOf('async function offlineChunk('),source.indexOf('async function offlineResources('));
+ const api=source.slice(source.indexOf('async function offlineApi('),source.indexOf('function exportLocalUrl('));
+ const root={routes:{r:{summary:{last:11999},chunks:[],trajectory:[]}},chunks:{}};
+ for(let n=0;n<48;n++)root.routes.r.chunks.push({path:'chunk'+n,first:n*250,last:n*250+249});
+ let loads=0,max=0;
+ const context={window:{E2E_OFFLINE:root},URL,offlineRoute:async()=>root.routes.r,
+  offlineScript:async path=>{loads++;const n=Number(path.slice(5));root.chunks[path]={frames:Array.from({length:250},(_,i)=>({seq:n*250+i,sim_time:(n*250+i)*.05,actors:[{large:'fixture'}]})),assets:[{seq:0,sensor_id:'front'}]};}};
+ vm.createContext(context);vm.runInContext(helper+api+';this.get=offlineApi;',context);
+ for(const seq of [0,7000,11999,250,3000,0]){
+  const result=await context.get('/routes/r/frame?seq='+seq);assert.equal(result.frame.seq,seq);assert.equal(result.frame.display_images[0].sensor_id,'front');
+  max=Math.max(max,Object.keys(root.chunks).length);
+ }
+ assert.ok(loads>=6);assert.ok(max<=2);
+ const summaries=await context.get('/routes/r/frames?after=5000&limit=2000&summary=1');
+ assert.equal(summaries.frames.length,2000);assert.equal(summaries.frames[0].seq,5001);assert.equal(summaries.frames.at(-1).seq,7000);
+ assert.equal(summaries.frames[0].actors,undefined);assert.ok(Object.keys(root.chunks).length<=2);
+});
 function helper(context){
  const match=source.match(/async function refreshPendingMap\(\)\{[\s\S]*?\n\}/);
  assert.ok(match,'缺少等待地图生成后自动加载的逻辑');
@@ -42,7 +95,9 @@ async function staleResourceCase(returnToSameTask){
    if(url.includes('/resources')){resourceReady();return new Promise(r=>resolveResource=r);}
    throw new Error('unexpected API '+url);
   }};
- const pending=routesHelper(context)();await ready;
+ const match=source.match(/async function refreshAuxiliary\(run,generation\)\{[\s\S]*?\n\}/);
+ vm.createContext(context);vm.runInContext(match[0]+';this.refreshAux=refreshAuxiliary;',context);
+ const pending=context.refreshAux('task_a',1);await ready;
  state.run='task_b';state.generation++;state.routes=[];state.route=null;
  if(returnToSameTask){state.run='task_a';state.generation++;}
  resolveResource({workers:[]});await pending;
@@ -180,4 +235,21 @@ test('control curves do not turn missing values into zero or join across missing
   context:()=>({c,w:200,h:100}),path:(_c,points)=>{if(points.length>1)draws.push(points);}};
  vm.createContext(context);vm.runInContext(scene.slice(begin,end)+';drawControls();',context);
  assert.equal(draws.length,0);
+});
+
+test('task reset disables exports and removes previous task provenance tooltips',()=>{
+ const begin=source.indexOf('function resetObservation()'),end=source.indexOf('async function loadRoutes()',begin);
+ const nodes={},node=id=>nodes[id]||(nodes[id]={style:{},dataset:{},title:'previous task metadata',disabled:false,removeAttribute(){}});
+ const context={state:{run:'new_task',route:null,routes:[]},$:node,drawAll:()=>{},window:{UsagePanel:{render:()=>{}}}};
+ vm.createContext(context);vm.runInContext(source.slice(begin,end)+';resetObservation();',context);
+ for(const id of ['exportBtn','saveTaskBtn','rawBtn'])assert.equal(node(id).disabled,true,id);
+ for(const id of ['sensorName','navigationLabel','usageSummary'])assert.equal(node(id).title,'',id);
+});
+
+test('empty resource data clears GPU choices and provenance from the previous task',()=>{
+ const nodes={},node=id=>nodes[id]||(nodes[id]={dataset:{},style:{},title:'old provenance',value:'1',replaceChildren(...children){this.options=children;this.value='';}});
+ const context={window:{},document:{getElementById:node}};vm.createContext(context);
+ vm.runInContext(fs.readFileSync(path.join(__dirname,'../GPU-CPU-usage-record/panel.js'),'utf8'),context);
+ context.window.UsagePanel.render(null,null,'new_task');
+ assert.equal(node('usageGpu').value,'');assert.equal(node('usageSummary').title,'');
 });

@@ -212,7 +212,7 @@ def asset_overlay(route, asset, conn=None):
             conn.close()
 
 
-@lru_cache(maxsize=24)
+@lru_cache(maxsize=8)
 def _cached_png(path, modified_ns, overlay_json):
     '''小型有界内存缓存；反复拖动回放不重复锐化编码，不产生磁盘中间文件。'''
     buffer = io.BytesIO()
