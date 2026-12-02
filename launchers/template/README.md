@@ -75,3 +75,18 @@ REMOTE_PORT= 29630
 3. 本机端口是否占用；若占用，把 `LOCAL_PORT` 改为 `29531`。若需要看不同服务器，也使用不同的本机端口。
 
 Windows需有OpenSSH客户端和PowerShell；Mac使用已有ssh/curl/open。脚本不会修改SSH配置、安装软件或停止其他进程。详细回放、导出和配置见[根用户手册](https://github.com/woaijieyang/004_evaluation_show/blob/002-E2E-AD-carLA/README.md#1-用户使用手册)与[项目说明](https://github.com/woaijieyang/004_evaluation_show/blob/002-E2E-AD-carLA/001-bench2drive/README.md)。
+
+## 4. 本机代理与直连检查
+
+一键脚本的健康检查直接连接 `127.0.0.1`，不经过 HTTP 代理，也不修改系统代理。
+其他终端命令可能沿用 `HTTP_PROXY` 等设置；它们返回 `502` 时，先在本机检查直连：
+
+```powershell
+# Windows：检查本次 B2D-VL 页面；普通 B2D 将 29540 改成 29530。
+curl.exe --noproxy "*" --max-time 8 http://127.0.0.1:29540/api/health
+```
+
+macOS 使用同一命令，将 `curl.exe` 改为 `curl`。
+返回 JSON 中的 `service: E2E-AD-show` 表示当前网页服务可达，不能单凭它判断模型是否在运行。
+若直连成功、浏览器仍报 `502`，检查浏览器或代理工具对 `127.0.0.1`、`localhost` 的直连规则；
+若直连也失败，再核对上面的 SSH、服务器网页服务和端口三项。不要仅凭一次代理请求失败就重启测评。
