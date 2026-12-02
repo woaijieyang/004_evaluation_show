@@ -152,6 +152,8 @@ bash "$SHOW/b2d-show.sh" --config /absolute/path/my.local.json start
 
 例如内存较紧张的服务器可设 `"queue_size": 8, "max_queue_mb": 32, "max_frame_mb": 16`。并行K个测评进程各有一个队列，预算约为K×队列上限，另加瞬时缩放、编码和Python运行开销。`route.json`记录 `peak_pending_bytes`、`pending_bytes`、drop和writer错误，便于核对。
 
+SDK 的 `frame` 只接收最多2 MiB的有限JSON，不会代为展开Tensor或NumPy特征；RGB仅通过独立`images`参数传入。模型侧应先选择需要展示的样本/轨迹，再转换少量公开坐标，避免把整块特征或相机数组塞进动作JSON。
+
 导出RSS保护是应用层周期检查，检查间隔内的短暂峰值、Python内存分配器和操作系统回收时机不受硬限制；不使用OOM强杀。其余限制约束工具持有的数据，不是浏览器进程、操作系统文件缓存、模型或CARLA的总RSS硬上限。Python与浏览器在引用释放后自行回收；工具不清空系统page cache、不调用模型的GPU缓存清理，也不干扰其他用户进程。遥测/评分等保留数据会持续占磁盘，容量策略只统计可清理的派生缓存。
 
 **自定义视频布局：** 在中间相机栏先选主视角，再打开“导出视频”，主相机与模拟器BEV始终并列；可勾选其他相机、导航图、用户公开的模型预测以及控制数值，点击“按所选布局生成MP4”后下载。其他相机只来自本任务实际记录，缺失BEV如实提示，不生成替代观测。

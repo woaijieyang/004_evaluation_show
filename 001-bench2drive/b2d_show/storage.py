@@ -372,6 +372,9 @@ class EvaluationRecorder:
             from .sdk import vl_snapshot
             # 与自动接入的publish_vl使用同一校验，错误消息不进入后台写入线程。
             frame=dict(frame,vl=vl_snapshot(frame['vl']))
+        from .sdk import _message_snapshot
+        # SDK只接收公开JSON，不替调用者展开Tensor/NumPy特征；RGB走独立images通道。
+        frame=_message_snapshot(frame,'frame')
         # VL字段放frame.vl：instruction、question、answer、reasoning_nodes、action等。
         return self.route.submit(frame,images)
     def end_route(self,result):

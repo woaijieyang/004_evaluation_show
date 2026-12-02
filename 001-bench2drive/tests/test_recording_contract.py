@@ -75,6 +75,27 @@ def test_scene_geometry_is_rejected_before_it_can_break_the_viewer(recorder,fiel
     assert recorder.record({'carla_frame':10,'sim_time':.5})
 
 
+def test_sdk_frame_rejects_feature_objects_without_expanding_them(recorder):
+    expanded=[]
+    class FeatureProxy:
+        __slots__=()
+        def tolist(self):
+            expanded.append(True)
+            return [0,1,2]
+    with pytest.raises(ValueError,match='JSON'):
+        recorder.record({'carla_frame':10,'sim_time':.5,'hidden_features':FeatureProxy()})
+    assert not expanded,'SDK不能在容量检查前调用大型特征的tolist'
+    assert recorder.route.count==0
+
+
+def test_sdk_frame_keeps_numpy_rgb_in_the_separate_image_channel(recorder):
+    image=np.zeros((8,12,3),dtype=np.uint8)
+    with pytest.raises(ValueError,match='JSON'):
+        recorder.record({'carla_frame':10,'sim_time':.5,'raw_pixels':image})
+    assert recorder.route.count==0
+    assert recorder.record({'carla_frame':10,'sim_time':.5},{'front':(10,image)})
+
+
 @pytest.mark.parametrize('image',[
     (10,np.zeros((2,2,4),dtype=np.uint8)),
     (10,np.zeros((2,2,3),dtype=np.float32)),
