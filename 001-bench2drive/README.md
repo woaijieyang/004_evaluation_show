@@ -160,6 +160,8 @@ SDK 的 `frame` 只接收最多2 MiB的有限JSON，不会代为展开Tensor或N
 
 视频标题同时显示实际方向、原始sensor ID和源帧号，例如`FRONT / rgb_0 | sensor 246`；方向使用与页面相同的相机元数据，不靠ID猜测。缺少方向时标注`DIRECTION UNKNOWN`，未采集图像时显示缺失状态。
 
+离线ZIP会附带打包时已就绪的MP4；重新导出视频或调整布局后，旧ZIP会标记为需要更新，再次“保存离线包”即可纳入当前视频。缓存检查读取视频状态、文件大小与修改时间，不将完整MP4读进内存。
+
 配置默认值由 `video.main_sensor/bev_sensor`及`include_other_cameras/include_world_map/include_model_prediction/include_controls`提供。sensor字段填写实际ID，include字段必须为JSON布尔值，未知字段拒绝。布局只控制展示，不修改模型或测评；当前画面1280×720、10 fps，按记录的仿真时间保留完整路线。需要附加视图时会自动并列排版。ZIP包含所有已记录动作，按块延迟加载；原始资源采样也随包保存。
 
 ### 3.4 Benchmark接入

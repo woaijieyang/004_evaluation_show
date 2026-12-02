@@ -56,11 +56,12 @@ def archive_source_fingerprint(run_dir):
     digest.update(json.dumps({key:meta.get(key) for key in ['run_id','model','label','profile','status','ended_at','worker_count']},sort_keys=True).encode())
     for path in sorted(Path(run_dir).glob('routes/*/route.json')):
         digest.update(str(path.parent.name).encode());digest.update(path.read_bytes())
-        for name in ['result.json','map.json']:
+        for name in ['result.json','map.json','video/export.json']:
             source=path.parent/name
             if source.is_file():digest.update(source.read_bytes())
         # 原始动作不变时仍可能新增带来源的公开输出附件；旧离线包需失效。
-        for name in ['frames.sqlite3','frames.sqlite3-wal','public_outputs.sqlite3','public_outputs.sqlite3-wal']:
+        # MP4只读取大小与修改时刻，不将整段视频载入内存参与缓存身份计算。
+        for name in ['frames.sqlite3','frames.sqlite3-wal','public_outputs.sqlite3','public_outputs.sqlite3-wal','video/replay.mp4']:
             database=path.parent/name
             if database.is_file():
                 stat=database.stat();digest.update((name+':'+str(stat.st_size)+':'+str(stat.st_mtime_ns)).encode())

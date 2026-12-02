@@ -261,3 +261,23 @@ def test_export_cache_uses_the_renderer_protocol_identity(tmp_path,monkeypatch):
     fingerprint=video.viewer_fingerprint()
     monkeypatch.setattr(video,'PRESENTATION_VERSION',PRESENTATION_VERSION+1)
     assert video.viewer_fingerprint()!=fingerprint,'协议变化也应使旧离线包失效'
+
+
+def test_archive_identity_tracks_new_video_and_layout_without_reading_mp4_bytes(environment,monkeypatch):
+    from pathlib import Path
+    from test_pipeline import record
+    from b2d_show.video import archive_source_fingerprint,export_video
+    route=record(environment)
+    before=archive_source_fingerprint(route.run_dir)
+    result=export_video(route.path)
+    assert result['status']=='ready',result
+    read_bytes=Path.read_bytes
+    def bounded_read(path):
+        assert path.suffix!='.mp4','缓存身份查询不能读完整视频到内存'
+        return read_bytes(path)
+    monkeypatch.setattr(Path,'read_bytes',bounded_read)
+    first=archive_source_fingerprint(route.run_dir)
+    assert first!=before,'新生成的视频应使已有离线包失效'
+    result=export_video(route.path,{'include_controls':False})
+    assert result['status']=='ready',result
+    assert archive_source_fingerprint(route.run_dir)!=first,'视频布局改变后不能复用旧包'
