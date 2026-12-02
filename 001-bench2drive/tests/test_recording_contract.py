@@ -54,6 +54,27 @@ def test_bad_frame_is_rejected_before_enqueue_and_writer_survives(recorder,bad):
     assert recorder.record({'carla_frame':10,'sim_time':.5})
 
 
+@pytest.mark.parametrize('field,value',[
+    ('actors',[None]),
+    ('actors',[{'xyz':[1,2]}]),
+    ('actors',[{'xyz':[1,2,3],'extent':[1,-1,1]}]),
+    ('traffic_lights',[{'xyz':[1,2]}]),
+    ('traffic_lights',[{'xyz':[1,2,3],'state':False}]),
+    ('ego_box',{'vertices':[[0,0,0]]*7}),
+    ('velocity',[1,2]),
+    ('speed_mps',-1),
+    ('ego_traffic_light',{'at_light':'false','state':'Green'}),
+    ('criteria',[None]),
+    ('criteria',[{'name':'Collision','events':[None]}]),
+    ('sensor_frames',{'front':True}),
+])
+def test_scene_geometry_is_rejected_before_it_can_break_the_viewer(recorder,field,value):
+    with pytest.raises(ValueError):
+        recorder.record({'carla_frame':10,'sim_time':.5,field:value})
+    assert recorder.route.count==0 and recorder.route.writer_error is None
+    assert recorder.record({'carla_frame':10,'sim_time':.5})
+
+
 @pytest.mark.parametrize('image',[
     (10,np.zeros((2,2,4),dtype=np.uint8)),
     (10,np.zeros((2,2,3),dtype=np.float32)),

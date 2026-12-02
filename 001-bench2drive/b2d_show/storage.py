@@ -34,6 +34,11 @@ def recording_snapshot(payload, images=None, capture=None, copy_images=True):
         raise ValueError('carla_frame必须为非负整数，不能用bool代替')
     def finite(value):
         return type(value) in [int,float] and math.isfinite(value)
+    def vector(value,name,nonnegative=False):
+        '''检查米制三维向量；半尺寸不能为负，错误在产生动作序号前报告。'''
+        if not isinstance(value,list) or len(value)!=3 or not all(finite(v) for v in value):
+            raise ValueError(name+'必须为有限数值列表，shape=(3,)')
+        if nonnegative and any(v<0 for v in value):raise ValueError(name+'不能为负数')
     if not finite(frame.get('sim_time')):raise ValueError('sim_time必须为有限数值')
     pose=frame.get('pose')
     if pose is not None:
@@ -45,6 +50,52 @@ def recording_snapshot(payload, images=None, capture=None, copy_images=True):
         if not isinstance(control,dict):raise ValueError('control必须为dict')
         for key in ['throttle','brake','steer']:
             if key in control and not finite(control[key]):raise ValueError('control.'+key+'必须为有限数值')
+    for field in ['actors','traffic_lights']:
+        rows=frame.get(field)
+        if rows is None:continue
+        if not isinstance(rows,list):raise ValueError(field+'必须为list[dict]')
+        for index,row in enumerate(rows):
+            name=field+'['+str(index)+']'
+            if not isinstance(row,dict):raise ValueError(name+'必须为dict')
+            vector(row.get('xyz'),name+'.xyz')
+            if field=='actors':
+                if 'yaw' in row and not finite(row['yaw']):raise ValueError(name+'.yaw必须为有限角度')
+                if 'type' in row and not isinstance(row['type'],str):raise ValueError(name+'.type必须为字符串')
+                if row.get('extent') is not None:vector(row['extent'],name+'.extent',nonnegative=True)
+            elif not isinstance(row.get('state'),str):raise ValueError(name+'.state必须为字符串')
+    if frame.get('velocity') is not None:vector(frame['velocity'],'velocity')
+    if frame.get('speed_mps') is not None and (not finite(frame['speed_mps']) or frame['speed_mps']<0):
+        raise ValueError('speed_mps必须为有限非负车速')
+    box=frame.get('ego_box')
+    if box is not None:
+        if not isinstance(box,dict) or not isinstance(box.get('vertices'),list) or len(box['vertices'])!=8:
+            raise ValueError('ego_box.vertices必须为有限数值列表，shape=(8,3)')
+        for vertex in box['vertices']:vector(vertex,'ego_box.vertices中的顶点')
+    signal=frame.get('ego_traffic_light')
+    if signal is not None and (
+        not isinstance(signal,dict) or type(signal.get('at_light')) is not bool
+        or not isinstance(signal.get('state'),str)
+    ):
+        raise ValueError('ego_traffic_light需要bool at_light和字符串state')
+    sensor_frames=frame.get('sensor_frames')
+    if sensor_frames is not None and (
+        not isinstance(sensor_frames,dict)
+        or any(type(v) is not int or v<0 for v in sensor_frames.values())
+    ):
+        raise ValueError('sensor_frames必须为sensor ID到非负整数源帧号的dict')
+    criteria=frame.get('criteria')
+    if criteria is not None:
+        if not isinstance(criteria,list):raise ValueError('criteria必须为list[dict]')
+        for criterion in criteria:
+            if not isinstance(criterion,dict):raise ValueError('criteria每项必须为dict')
+            for key in ['name','status']:
+                if key in criterion and not isinstance(criterion[key],str):raise ValueError('criterion.'+key+'必须为字符串')
+            events=criterion.get('events',[])
+            if not isinstance(events,list) or any(
+                not isinstance(e,dict) or not all(isinstance(e.get(k),str) for k in ['type','message'])
+                for e in events
+            ):
+                raise ValueError('criterion.events必须为含字符串type/message的dict列表')
     try:
         # 大型特征应由模型侧保存为独立产物，不能塞进每个动作的JSON。
         size=0
