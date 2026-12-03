@@ -63,6 +63,47 @@ def test_capacity_pressure_and_archive_only_task_protection(environment):
     with pytest.raises(ValueError):normalize_retention({'max_cache_gb':0})
 
 
+@pytest.mark.parametrize('question', [
+    'x' * (300 * 1024),
+    '问' * (100 * 1024),
+], ids=['ascii', 'unicode'])
+def test_offline_chunk_budget_counts_resolved_language(environment, question):
+    '''小引用还原成大问答后仍需分块，不能把整段文本堆进单个data.js。'''
+    import sqlite3
+    from b2d_show.video import export_task_archive
+    route = record(environment)
+    decision = {'event_id': 'large_public_decision_fixture',
+                'question': question, 'answer': '独立协议测试'}
+    count = 32
+    with sqlite3.connect(route.path/'frames.sqlite3') as conn:
+        conn.execute('DELETE FROM frames')
+        conn.execute('INSERT INTO decisions VALUES(?,?,?)',
+                     (decision['event_id'], 100, json.dumps(decision, ensure_ascii=False)))
+        for seq in range(count):
+            frame = {'seq': seq, 'action_index': seq+1, 'carla_frame': 100+seq,
+                     'sim_time': seq*.05, 'pose': {'xyz': [seq*.01, 0, 0], 'yaw': 0},
+                     'vl_reference': {'event_id': decision['event_id']}}
+            conn.execute('INSERT INTO frames VALUES(?,?,?,?)',
+                         (seq, 100+seq, seq*.05, json.dumps(frame)))
+    meta = json.loads((route.path/'route.json').read_text())
+    meta.update(total_actions=count, frames_seen=count, frames_written=count)
+    atomic_json(route.path/'route.json', meta)
+    result = export_task_archive(route.run_dir)
+    assert result['status'] == 'ready', result
+    with zipfile.ZipFile(route.run_dir/'exports/task-replay.zip') as archive:
+        def read_data(name):
+            text = archive.read(name).decode()
+            return json.loads(text.split('=', 1)[1].strip().rstrip(';'))
+        data = read_data('routes/'+route.route_id+'/data.js')
+        blocks = [read_data(chunk['path']) for chunk in data.get('chunks', [])] or [data]
+        sizes = [len(json.dumps(block['frames'], ensure_ascii=True).encode()) for block in blocks]
+        assert max(sizes) <= 4*1024**2+8192, ('引用还原后动作JSON超过约4MiB', sizes)
+        assert sum(len(block['frames']) for block in blocks) == count
+        assert all(frame['vl']['question'] == decision['question']
+                   for block in blocks for frame in block['frames'])
+        print(json.dumps({'fixture_actions': count, 'resolved_chunk_json_sizes': sizes}))
+
+
 def test_long_route_export_uses_chunks_and_streaming_memory(environment):
     from b2d_show.video import export_video,export_task_archive
     route=record(environment);conn=connect_route(route.path);conn.close()

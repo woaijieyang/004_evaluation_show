@@ -299,7 +299,9 @@ def export_task_archive(run_dir,limits=None):
                         frame=json.loads(row[0]);frame.setdefault('action_index',frame['seq']+1)
                         from .storage import resolve_frame_language
                         frame=resolve_frame_language(conn,frame)
-                        encoded=len(row[0].encode())
+                        # 问答引用与事后附件在这里才还原；预算按还原后的动作计数，
+                        # 避免很小的数据库引用在浏览器中展开成一大块文本。
+                        encoded=len(json.dumps(frame,ensure_ascii=True))
                         if batch and (len(batch)>=250 or size+encoded>4*1024**2):flush_chunk()
                         while pending and pending['seq']<=frame['seq']:
                             asset=dict(pending);path=within(route,route/asset['path'])
