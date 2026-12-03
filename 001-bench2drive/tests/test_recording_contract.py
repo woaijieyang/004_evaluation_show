@@ -302,6 +302,34 @@ def test_selected_task_routes_do_not_wait_for_media_capacity(environment, monkey
         release.set(); server.shutdown(); server.server_close(); server.exports.shutdown(); thread.join()
 
 
+def test_archive_acceptance_does_not_scan_task_media(environment, monkeypatch):
+    '''受理导出只查任务资格；慢媒体容量统计留在后台导出中。'''
+    from b2d_show import storage, video
+    from b2d_show.server import ShowServer
+    entered, release = threading.Event(), threading.Event()
+    def forbidden_capacity(path):
+        raise AssertionError('受理请求不得等待递归媒体容量统计')
+    def background_export(run, limits):
+        entered.set(); release.wait(3)
+        return {'status': 'ready'}
+    monkeypatch.setattr(storage, 'storage_bytes', forbidden_capacity)
+    monkeypatch.setattr(video, 'export_task_archive', background_export)
+    server = ShowServer(environment)
+    thread = threading.Thread(target=server.serve_forever, daemon=True); thread.start()
+    try:
+        url = 'http://127.0.0.1:' + str(server.server_address[1]) + '/api/runs/run_a/archive'
+        request = urllib.request.Request(url, data=b'{}',
+                                         headers={'Content-Type': 'application/json'}, method='POST')
+        with urllib.request.urlopen(request, timeout=2) as response:
+            assert response.status == 202
+            assert json.load(response)['status'] == 'queued'
+        assert entered.wait(1)
+        assert not release.is_set(), '请求应在后台导出结束前返回'
+    finally:
+        release.set(); server.shutdown(); server.server_close()
+        server.exports.shutdown(); thread.join()
+
+
 def test_public_vl_message_owns_its_data_and_reports_unknown_fields(monkeypatch):
     from b2d_show.sdk import publish_vl
     from b2d_show import integration

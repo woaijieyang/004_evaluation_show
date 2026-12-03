@@ -246,7 +246,8 @@ class Handler(BaseHTTPRequestHandler):
             archive=re.fullmatch(r'/api/runs/([^/]+)/archive',path)
             if archive:
                 run=self.server.root/clean_id(archive[1]);within(self.server.root,run,True)
-                info=run_info(run)
+                # 入队资格只需元数据，媒体容量统计由后台导出执行。
+                info=run_info(run,include_storage=False)
                 if info['process_alive']:return self.respond({'error':'整次任务仍在运行，请结束后保存离线包'},409)
                 if info.get('expected_routes') and not info.get('task_complete'):
                     return self.respond({'error':'整次任务尚未完成，不能把部分路线封存为完整任务'},409)
