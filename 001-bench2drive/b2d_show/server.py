@@ -119,7 +119,7 @@ class Handler(BaseHTTPRequestHandler):
                 searchable=json.dumps([meta.get(k) for k in ['run_id','label','model','dataset','expected_routes','kind']],ensure_ascii=False).casefold()
                 if not all(term in searchable for term in terms):continue
                 # 先搜索身份，再读命中任务的路线摘要；目录不递归扫描所有RGB/native媒体。
-                # 精确容量仍由所选任务的/routes返回，不能把未统计伪装成0字节。
+                # 所选任务容量由/routes异步刷新，不能把未统计伪装成0字节。
                 info=run_info(file.parent,include_storage=False)
                 if info:runs.append(info)
             return self.respond({'runs': runs, 'retention': self.server.config['retention']})
@@ -155,7 +155,7 @@ class Handler(BaseHTTPRequestHandler):
         match = re.fullmatch(r'/api/runs/([^/]+)/routes', path)
         if match:
             run_id = clean_id(match[1]); run = within(self.server.root, self.server.root / run_id, True)
-            return self.respond({'run': run_info(run), 'routes': [route_summary(p.parent) for p in sorted(run.glob('routes/*/route.json'))]})
+            return self.respond({'run': run_info(run,background_storage=True), 'routes': [route_summary(p.parent) for p in sorted(run.glob('routes/*/route.json'))]})
         match = re.fullmatch(r'/api/runs/([^/]+)/routes/([^/]+)(?:/(.*))?', path)
         if not match:
             raise FileNotFoundError(path)

@@ -258,6 +258,50 @@ def test_task_catalog_does_not_scan_media_or_unmatched_route_trees(environment,m
         server.shutdown();server.server_close();server.exports.shutdown();thread.join()
 
 
+def test_selected_task_routes_do_not_wait_for_media_capacity(environment, monkeypatch):
+    '''慢媒体盘上的容量扫描不能卡住路线、动作计数和任务切换。'''
+    import concurrent.futures
+    import time
+    from pathlib import Path
+    from b2d_show import storage
+    from b2d_show.server import ShowServer
+    run = Path(environment['storage_root']) / 'run_a'
+    entered, release = threading.Event(), threading.Event()
+    original = Path.rglob
+    scans = []
+    def slow_media(path, pattern):
+        if path == run:
+            scans.append(str(path)); entered.set(); release.wait(3)
+        return original(path, pattern)
+    monkeypatch.setattr(storage, 'SIZE_CACHE', {})
+    monkeypatch.setattr(Path, 'rglob', slow_media)
+    server = ShowServer(environment)
+    thread = threading.Thread(target=server.serve_forever, daemon=True); thread.start()
+    def request():
+        url = 'http://127.0.0.1:' + str(server.server_address[1]) + '/api/runs/run_a/routes'
+        with urllib.request.urlopen(url, timeout=4) as response:
+            return json.load(response)
+    try:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+            pending = pool.submit(request)
+            try:
+                assert entered.wait(1)
+                _, unfinished = concurrent.futures.wait([pending], timeout=.3)
+                assert not unfinished, '路线接口仍在等待媒体目录扫描'
+                assert pending.result()['run']['storage_bytes'] is None
+                for _ in range(3):
+                    assert request()['run']['storage_bytes'] is None
+                assert len(scans) == 1, '重复刷新不得累积扫描线程'
+            finally:
+                release.set(); pending.result(timeout=4)
+        deadline = time.monotonic() + 2
+        while str(run) not in storage.SIZE_CACHE and time.monotonic() < deadline:
+            time.sleep(.01)
+        assert request()['run']['storage_bytes'] > 0
+    finally:
+        release.set(); server.shutdown(); server.server_close(); server.exports.shutdown(); thread.join()
+
+
 def test_public_vl_message_owns_its_data_and_reports_unknown_fields(monkeypatch):
     from b2d_show.sdk import publish_vl
     from b2d_show import integration

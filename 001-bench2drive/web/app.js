@@ -133,7 +133,7 @@ function resetObservation(){
 }
 async function loadRoutes(){
  if(!state.run)return;const run=state.run,generation=state.generation;const data=await api(`/api/runs/${encodeURIComponent(run)}/routes`);if(run!==state.run||generation!==state.generation)return;
- state.runInfo=data.run;state.routes=data.routes;renderBenchmark(data);$('benchmark').textContent=data.run?.profile?.benchmark||'BENCHMARK';$('storageValue').textContent=bytes(data.run?.storage_bytes||0);
+ state.runInfo=data.run;state.routes=data.routes;renderBenchmark(data);$('benchmark').textContent=data.run?.profile?.benchmark||'BENCHMARK';$('storageValue').textContent=data.run?.storage_bytes==null?'统计中':bytes(data.run.storage_bytes);
  $('saveTaskBtn').disabled=Boolean(data.run?.process_alive)||Boolean(data.run?.expected_routes&&!data.run?.task_complete)||Boolean(window.E2E_OFFLINE);$('pinBtn').disabled=Boolean(window.E2E_OFFLINE);$('policyBtn').disabled=Boolean(window.E2E_OFFLINE);
  $('pinBtn').textContent=data.run?.pinned?'已保留本次任务':'保留本次任务';
  $('runStatus').textContent=({finished:'已结束',interrupted:'已中断',running:'运行中',starting:'初始化',error:'异常'})[data.run?.observed_state]||data.run?.observed_state||'记录状态未知';

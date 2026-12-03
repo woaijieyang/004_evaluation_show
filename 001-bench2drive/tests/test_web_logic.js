@@ -40,6 +40,18 @@ test('route and first observation do not wait for auxiliary resource requests',a
  await context.load();assert.deepEqual(selected,['route_a']);assert.equal(aux,1);
 });
 
+test('capacity pending state stays distinct from a measured empty task',async()=>{
+ const match=source.match(/async function loadRoutes\(\)\{[\s\S]*?\n\}/),nodes={};
+ const context={state:{run:'r',generation:1,routes:[],route:null},Boolean,bytes:n=>String(n)+' bytes',
+  renderBenchmark:()=>{},renderRoutes:()=>{},refreshPendingMap:async()=>{},refreshAuxiliary:()=>{},
+  $:id=>nodes[id]||(nodes[id]={dataset:{}}),window:{}};
+ vm.createContext(context);vm.runInContext(match[0]+';this.load=loadRoutes;',context);
+ for(const [value,label] of [[null,'统计中'],[0,'0 bytes'],[123,'123 bytes']]){
+  context.api=async()=>({run:{profile:{},storage_bytes:value},routes:[]});
+  await context.load();assert.equal(nodes.storageValue.textContent,label);
+ }
+});
+
 test('rapid seeks coalesce to the newest target with one in-flight window',async()=>{
  const start=source.indexOf('let seekTarget=null'),end=source.indexOf('function startPlayback',start);
  let release,calls=0,shown=[];

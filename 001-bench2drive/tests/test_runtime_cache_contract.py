@@ -95,3 +95,59 @@ def test_task_size_metadata_cache_is_bounded(tmp_path,monkeypatch):
         assert storage.storage_bytes(directory)==3
     assert len(storage.SIZE_CACHE)==256
     assert str(tmp_path/'0') not in storage.SIZE_CACHE
+
+
+def test_capacity_refresh_keeps_last_value_and_bounds_cross_task_scans(tmp_path, monkeypatch):
+    import threading
+    import time
+    from b2d_show import storage
+    first, second = tmp_path/'first', tmp_path/'second'
+    first.mkdir(); second.mkdir(); (first/'small.txt').write_bytes(b'12345')
+    cache = {str(first): (time.monotonic()-16, 3)}
+    monkeypatch.setattr(storage, 'SIZE_CACHE', cache)
+    monkeypatch.setattr(storage, 'SIZE_REFRESH_SLOT', threading.BoundedSemaphore(1))
+    entered, release = threading.Event(), threading.Event()
+    original = Path.rglob
+    scans = []
+    def slow_media(path, pattern):
+        scans.append(path)
+        if path == first:
+            entered.set(); release.wait(2)
+        return original(path, pattern)
+    monkeypatch.setattr(Path, 'rglob', slow_media)
+    try:
+        assert storage.capacity_snapshot(first) == 3
+        assert entered.wait(1)
+        for _ in range(20):
+            assert storage.capacity_snapshot(first) == 3
+            assert storage.capacity_snapshot(second) is None
+        assert scans == [first], '服务繁忙时不能为其他任务累积扫描线程'
+    finally:
+        release.set()
+    deadline = time.monotonic()+2
+    while cache[str(first)][1] != 5 and time.monotonic() < deadline:
+        time.sleep(.01)
+    assert storage.capacity_snapshot(first) == 5
+    assert storage.storage_bytes(second) == 0, '实际空目录应为0，不能与未知混淆'
+
+
+def test_capacity_scan_failure_releases_slot_for_retry(tmp_path, monkeypatch, caplog):
+    import threading
+    import time
+    from b2d_show import storage
+    monkeypatch.setattr(storage, 'SIZE_CACHE', {})
+    monkeypatch.setattr(storage, 'SIZE_REFRESH_SLOT', threading.BoundedSemaphore(1))
+    original = Path.rglob
+    attempts = []
+    def transient_media_error(path, pattern):
+        attempts.append(path)
+        if len(attempts) == 1:raise OSError('isolated transient media fixture')
+        return original(path, pattern)
+    monkeypatch.setattr(Path, 'rglob', transient_media_error)
+    assert storage.capacity_snapshot(tmp_path) is None
+    deadline = time.monotonic()+2
+    while str(tmp_path) not in storage.SIZE_CACHE and time.monotonic() < deadline:
+        storage.capacity_snapshot(tmp_path); time.sleep(.01)
+    assert storage.capacity_snapshot(tmp_path) == 0
+    assert len(attempts) == 2
+    assert '任务容量扫描失败' in caplog.text

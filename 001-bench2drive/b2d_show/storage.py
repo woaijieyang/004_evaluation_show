@@ -529,7 +529,7 @@ def completed_routes(run):
             result[key]=meta
     return result
 
-def run_info(path, include_storage=True):
+def run_info(path, include_storage=True, background_storage=False):
     '''读取任务与终态摘要；目录查询可跳过媒体容量遍历，未统计值明确返回None。'''
     run = read_json(path / 'run.json')
     if not run:
@@ -555,12 +555,37 @@ def run_info(path, include_storage=True):
                finished_routes=finished_routes, task_complete=task_complete,
                task_id=run.get('task_id',run['run_id']),worker_count=len(workers),active_workers=sum(w['process_alive'] for w in workers),
                cache_expired_at=run.get('cache_expired_at'),
-               storage_bytes=storage_bytes(path) if include_storage else None)
+               storage_bytes=(capacity_snapshot(path) if background_storage else storage_bytes(path)) if include_storage else None)
     # 返回页面需要的元信息，不把完整命令/潜在环境字段混入列表。
     return {k: run.get(k) for k in ['run_id','task_id','display_name','dataset','expected_routes','finished_routes','task_complete','kind','worker_count','active_workers', 'label', 'model', 'created_at', 'ended_at', 'status', 'observed_state', 'process_alive', 'pinned', 'profile_name', 'profile', 'route_count', 'frames_written', 'storage_bytes', 'exit_code','cache_expired_at']}
 
 SIZE_CACHE={}
 SIZE_CACHE_LOCK=threading.Lock()
+SIZE_REFRESH_SLOT=threading.BoundedSemaphore(1)
+
+def capacity_snapshot(path):
+    '''页面容量异步刷新；首次未知返回None，旧值最多每15秒刷新一次。
+
+    同一服务最多一个目录扫描线程，繁忙时由下一次页面轮询重试，
+    不为每个任务排队，也不缓存图像内容。清理和归档仍使用同步统计。
+    '''
+    with SIZE_CACHE_LOCK:
+        cached=SIZE_CACHE.get(str(path))
+        if cached and time.monotonic()-cached[0]<15:return cached[1]
+    if SIZE_REFRESH_SLOT.acquire(blocking=False):
+        def refresh():
+            try:storage_bytes(path)
+            except OSError:
+                import logging
+                logging.getLogger(__name__).warning('任务容量扫描失败，保留上次统计，下次轮询重试：%s',path,exc_info=True)
+            finally:SIZE_REFRESH_SLOT.release()
+        worker=threading.Thread(target=refresh,name='e2e-capacity-refresh',daemon=True)
+        try:worker.start()
+        except RuntimeError:
+            SIZE_REFRESH_SLOT.release()
+            raise
+    return cached[1] if cached else None
+
 def storage_bytes(path):
     key=str(path)
     with SIZE_CACHE_LOCK:
